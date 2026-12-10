@@ -1,0 +1,15 @@
+{
+  "name": "avatarforge-launcher",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dashboard para lanzar jobs de AvatarForge desde NocoDB",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "check": "node --check src/server.js && node --test"
+  }
+}

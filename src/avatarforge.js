@@ -1,0 +1,151 @@
+import { ApiError } from "./api-error.js";
+import { requestJson } from "./http.js";
+
+function availableImage(value) {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    const expires = url.searchParams.get("Expires");
+    return url.protocol === "https:" && (!expires || Number(expires) * 1000 > Date.now() + 60_000);
+  } catch {
+    return false;
+  }
+}
+
+export function readVideoFields(record) {
+  const videoTitle = typeof record.Title === "string" ? record.Title.trim() : "";
+  const customScript = typeof record.Script === "string" ? record.Script : "";
+  const reference = record["Thumb Reference URL"];
+  const referenceThumbnailUrl = typeof reference === "string" ? reference.trim() : "";
+  if (!videoTitle) throw new ApiError("El registro no tiene Title", { code: "invalid_record" });
+  if (!customScript.trim()) throw new ApiError("El registro no tiene Script", { code: "invalid_record" });
+  if (reference != null && typeof reference !== "string") {
+    throw new ApiError("Thumb Reference URL debe contener texto o quedar vacío", { code: "invalid_record" });
+  }
+  if (referenceThumbnailUrl && !URL.canParse(referenceThumbnailUrl)) {
+    throw new ApiError("Thumb Reference URL no es una URL válida", { code: "invalid_record" });
+  }
+  if (referenceThumbnailUrl && !["http:", "https:"].includes(new URL(referenceThumbnailUrl).protocol)) {
+    throw new ApiError("Thumb Reference URL debe usar HTTP o HTTPS", { code: "invalid_record" });
+  }
+  return { videoTitle, customScript, ...(referenceThumbnailUrl ? { referenceThumbnailUrl } : {}) };
+}
+
+function findCatalogLook(catalog, selection) {
+  for (const avatar of catalog?.avatars ?? []) {
+    if (avatar.avatar_id !== selection.avatarId && avatar.group_id !== selection.groupId) continue;
+    const look = avatar.looks?.find((item) => item.look_id === selection.lookId &&
+      item.is_valid !== false && availableImage(item.image_url));
+    if (look) return { avatar, look };
+  }
+  return null;
+}
+
+function avatarSettings(selection, { avatar, look }) {
+  const selectedLook = {
+    lookId: selection.lookId,
+    name: look.name,
+    index: look.index ?? 0,
+    imageUrl: look.image_url,
+    isValid: true,
+    status: look.status ?? "",
+  };
+  return {
+    selectedAvatar: {
+      name: avatar.name,
+      index: avatar.index ?? 0,
+      avatarImageUrl: look.image_url,
+      avatarId: selection.avatarId,
+      groupId: selection.groupId,
+      primaryLookId: selection.lookId,
+      numLooks: 1,
+      looks: [selectedLook],
+    },
+    selectedLook,
+    avatarId: selection.avatarId,
+    avatarGroupId: selection.groupId,
+    lookId: selection.lookId,
+    lookImageUrl: look.image_url,
+    displayMode: "always-on",
+    position: "corner",
+    corner: "bottom-right",
+    marginX: 40,
+    marginY: 40,
+    sizePercent: 30,
+    shape: "circle",
+    zoom: 1,
+    cropOffsetX: 0,
+    cropOffsetY: 0,
+    overlayCoveragePercent: 30,
+    averageSegmentLength: 15,
+    segmentLengthVariance: 0.3,
+    minGapBetweenSegments: 5,
+    startWithAvatar: false,
+    endWithAvatar: false,
+  };
+}
+
+export class AvatarForgeClient {
+  constructor(config) {
+    this.config = config;
+  }
+
+  request(path, options = {}) {
+    return requestJson(`${this.config.baseUrl}/api/v1${path}`, {
+      headers: { Authorization: `Bearer ${this.config.apiKey}` },
+      timeoutMs: this.config.timeoutMs,
+      ...options,
+    });
+  }
+
+  async prepareJob(record, preset) {
+    const fields = readVideoFields(record);
+    const profile = await this.request(`/avatars/${encodeURIComponent(preset.avatarProfileId)}`);
+    if (profile?.id !== preset.avatarProfileId) {
+      throw new ApiError("AvatarForge no devolvió el perfil solicitado", { code: "invalid_avatar_profile" });
+    }
+    const saved = profile.look ?? {};
+    const selection = {
+      avatarId: saved.avatar_id ?? saved.avatarId ?? preset.look.avatarId,
+      groupId: saved.avatar_group_id ?? saved.avatarGroupId ?? preset.look.groupId,
+      lookId: saved.look_id ?? saved.lookId ?? preset.look.lookId,
+    };
+    let match = findCatalogLook(await this.request("/avatars/catalog"), selection);
+    if (!match) {
+      match = findCatalogLook(await this.request("/avatars/catalog/refresh", { method: "POST" }), selection);
+    }
+    if (!match) {
+      throw new ApiError(`AvatarForge no encontró una imagen vigente para el look de ${preset.name}`, {
+        code: "avatar_look_unavailable",
+      });
+    }
+    return {
+      ...preset.payload,
+      ...fields,
+      avatarProfileId: preset.avatarProfileId,
+      aiAvatar: avatarSettings(selection, match),
+    };
+  }
+
+  async createJob(payload) {
+    const response = await this.request("/jobs", { method: "POST", body: payload });
+    if (typeof response?.job_id !== "string" || !response.job_id.trim()) {
+      throw new ApiError("AvatarForge no devolvió job_id. Verifica la cola antes de reenviar", {
+        code: "missing_job_id",
+      });
+    }
+    return { jobId: response.job_id, status: response.status };
+  }
+
+  getJob(jobId) {
+    return this.request(`/jobs/${encodeURIComponent(jobId)}`);
+  }
+
+  retryJob(jobId) {
+    return this.request(`/jobs/${encodeURIComponent(jobId)}/retry`, { method: "POST" });
+  }
+
+  resumeJob(jobId) {
+    return this.request(`/jobs/${encodeURIComponent(jobId)}/resume`, { method: "POST" });
+  }
+}

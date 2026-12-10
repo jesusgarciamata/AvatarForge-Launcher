@@ -1,0 +1,21 @@
+services:
+  avatarforge-launcher:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: avatarforge-launcher
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      APP_PORT: 3000
+      STATE_FILE: /app/data/state.json
+    ports:
+      - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-8068}:3000"
+    volumes:
+      - avatarforge-launcher-data:/app/data
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  avatarforge-launcher-data:

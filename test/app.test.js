@@ -1,0 +1,303 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { AvatarForgeClient, readVideoFields } from "../src/avatarforge.js";
+import { monjeGerman } from "../src/profiles.js";
+import { NocoDbClient } from "../src/nocodb.js";
+import { QueueOrchestrator, completionStatus } from "../src/orchestrator.js";
+
+const record = {
+  Id: 7,
+  Title: "Monje German title",
+  Script: "Complete script",
+  "Thumb Reference URL": "https://www.youtube.com/watch?v=example",
+  Status: "Ready",
+  AvatarForgeJobId: null,
+};
+
+async function waitFor(predicate, timeoutMs = 1_000) {
+  const started = Date.now();
+  while (!predicate()) {
+    if (Date.now() - started > timeoutMs) throw new Error("waitFor timeout");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+test("resuelve el look vigente y envía un payload plano con miniatura opcional", async (t) => {
+  const calls = [];
+  const freshLook = "https://image.example/monje.jpg";
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    const path = new URL(url).pathname;
+    calls.push([path, request.method]);
+    assert.equal(request.headers.Authorization, "Bearer test");
+    if (path === `/api/v1/avatars/${monjeGerman.avatarProfileId}`) {
+      return Response.json({
+        id: monjeGerman.avatarProfileId,
+        look: { avatar_id: "new-avatar", avatar_group_id: "new-group", look_id: "new-look" },
+      });
+    }
+    if (path.endsWith("/catalog")) return Response.json({ avatars: [] });
+    if (path.endsWith("/catalog/refresh")) {
+      return Response.json({ avatars: [{
+        avatar_id: "new-avatar", group_id: "new-group", name: "Monj",
+        looks: [{ look_id: "new-look", name: "Monj", image_url: freshLook, is_valid: true }],
+      }] });
+    }
+    assert.equal(path, "/api/v1/jobs");
+    const body = JSON.parse(request.body);
+    assert.equal(body.videoTitle, record.Title);
+    assert.equal(body.customScript, record.Script);
+    assert.equal(body.mode, "standard");
+    assert.equal(body.language, "German");
+    assert.equal(body.avatarProfileId, monjeGerman.avatarProfileId);
+    assert.equal(body.voice.provider, "inworldOfficial");
+    assert.equal(body.aiAvatar.selectedLook.imageUrl, freshLook);
+    assert.equal(body.aiAvatar.lookId, "new-look");
+    assert.equal(body.generateThumbnail, true);
+    assert.equal(body.referenceThumbnailUrl, record["Thumb Reference URL"]);
+    for (const field of ["payload", "generationSettings", "generationSnapshot", "videoLengthMinutes", "videoIdentity"]) {
+      assert.equal(field in body, false);
+    }
+    return Response.json({ job_id: "job-1", status: "queued" }, { status: 201 });
+  });
+  const client = new AvatarForgeClient({ baseUrl: "https://api.example", apiKey: "test" });
+  const payload = await client.prepareJob(record, monjeGerman);
+  assert.deepEqual(await client.createJob(payload), { jobId: "job-1", status: "queued" });
+  assert.deepEqual(calls.slice(-2), [["/api/v1/avatars/catalog/refresh", "POST"], ["/api/v1/jobs", "POST"]]);
+  assert.deepEqual(readVideoFields({ ...record, "Thumb Reference URL": " " }), {
+    videoTitle: record.Title, customScript: record.Script,
+  });
+});
+
+test("rechaza un registro incompleto antes de llamar AvatarForge", () => {
+  assert.throws(
+    () => readVideoFields({ ...record, Script: "" }),
+    /no tiene Script/,
+  );
+});
+
+test("forma el estado Done con día y mes", () => {
+  assert.equal(
+    completionStatus("America/Mexico_City", new Date("2026-11-15T18:00:00.000Z")),
+    "Done 15/11",
+  );
+});
+
+test("NocoDB v2 filtra Ready, ordena por Id y actualiza por PATCH", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url: String(url), options });
+    if ((options?.method || "GET") === "PATCH") {
+      return new Response('[{"Id":7}]', { status: 200 });
+    }
+    return new Response(JSON.stringify({ list: [record], pageInfo: {} }), { status: 200 });
+  };
+
+  try {
+    const client = new NocoDbClient({
+      baseUrl: "https://nocodb.example.com",
+      token: "token",
+      apiVersion: "v2",
+      baseId: "base",
+      tableId: "table",
+      timeoutMs: 1_000,
+    });
+    assert.equal((await client.firstReady()).Id, 7);
+    await client.updateRecord(7, { Status: "Processing", AvatarForgeJobId: "job-1" });
+
+    const listUrl = new URL(requests[0].url);
+    assert.equal(listUrl.pathname, "/api/v2/tables/table/records");
+    assert.equal(listUrl.searchParams.get("where"), "(Status,eq,Ready)");
+    assert.equal(listUrl.searchParams.get("sort"), "Id");
+    assert.equal(requests[0].options.headers["xc-token"], "token");
+    assert.deepEqual(JSON.parse(requests[1].options.body), [{
+      Id: 7,
+      Status: "Processing",
+      AvatarForgeJobId: "job-1",
+    }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("NocoDB v3 usa baseId y separa id de fields", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url: String(url), options });
+    if ((options?.method || "GET") === "PATCH") {
+      return new Response('{"records":[{"id":7,"fields":{}}]}', { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      records: [{ id: 7, fields: { Title: "Monje German", Status: "Ready" } }],
+      next: null,
+    }), { status: 200 });
+  };
+
+  try {
+    const client = new NocoDbClient({
+      baseUrl: "https://nocodb.example.com",
+      token: "token",
+      apiVersion: "v3",
+      baseId: "base-1",
+      tableId: "table-1",
+      timeoutMs: 1_000,
+    });
+    const found = await client.firstReady();
+    assert.equal(found.Id, 7);
+    assert.equal(found.Title, "Monje German");
+    await client.updateRecord(7, { Status: "Processing" });
+    assert.equal(new URL(requests[0].url).pathname, "/api/v3/data/base-1/table-1/records");
+    assert.deepEqual(JSON.parse(requests[1].options.body), [{
+      id: 7,
+      fields: { Status: "Processing" },
+    }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+function memoryStore() {
+  let value = null;
+  return {
+    async load() { return value; },
+    async save(next) { value = structuredClone(next); },
+  };
+}
+
+function fakeNoco(records) {
+  return {
+    async firstReady() {
+      return records.filter((item) => item.Status === "Ready").sort((a, b) => a.Id - b.Id)[0] || null;
+    },
+    async firstProcessing() {
+      return records.filter((item) => item.Status === "Processing").sort((a, b) => a.Id - b.Id)[0] || null;
+    },
+    async updateRecord(id, fields) {
+      Object.assign(records.find((item) => item.Id === id), fields);
+    },
+  };
+}
+
+test("completa un job y continúa hasta que no existan Ready", async () => {
+  const records = [{ ...record }];
+  const orchestrator = new QueueOrchestrator({
+    profile: monjeGerman,
+    nocodb: fakeNoco(records),
+    avatarforge: {
+      async prepareJob(row) { return row; },
+      async createJob() { return { jobId: "job-1", status: "queued" }; },
+      async getJob() { return { id: "job-1", status: "completed" }; },
+    },
+    store: memoryStore(),
+    pollIntervalMs: 60_000,
+    timezone: "America/Mexico_City",
+  });
+
+  try {
+    await orchestrator.start();
+    await waitFor(() => orchestrator.state.phase === "monitoring");
+    await orchestrator.poll();
+    await waitFor(() => orchestrator.state.phase === "idle");
+    assert.match(records[0].Status, /^Done \d{2}\/\d{2}$/);
+    assert.equal(records[0].AvatarForgeJobId, "job-1");
+  } finally {
+    orchestrator.shutdown();
+  }
+});
+
+test("failed detiene la cola y no procesa el siguiente Ready", async () => {
+  const records = [{ ...record }, { ...record, Id: 8, Title: "Second" }];
+  let created = 0;
+  const orchestrator = new QueueOrchestrator({
+    profile: monjeGerman,
+    nocodb: fakeNoco(records),
+    avatarforge: {
+      async prepareJob(row) { return row; },
+      async createJob() {
+        created += 1;
+        return { jobId: "job-1", status: "queued" };
+      },
+      async getJob() { return { id: "job-1", status: "failed" }; },
+    },
+    store: memoryStore(),
+    pollIntervalMs: 60_000,
+    timezone: "America/Mexico_City",
+  });
+
+  try {
+    await orchestrator.start();
+    await waitFor(() => orchestrator.state.phase === "monitoring");
+    await orchestrator.poll();
+    assert.equal(orchestrator.state.halted, true);
+    assert.equal(records[0].Status, "Failed");
+    assert.equal(records[1].Status, "Ready");
+    assert.equal(created, 1);
+  } finally {
+    orchestrator.shutdown();
+  }
+});
+
+for (const action of ["checkHaltedJob", "retry"]) {
+  test(`${action} reconoce un job completado manualmente y habilita Iniciar`, async () => {
+    const records = [
+      { ...record, Status: "Failed", AvatarForgeJobId: "job-1" },
+      { ...record, Id: 8, Title: "Second" },
+    ];
+    const store = memoryStore();
+    await store.save({
+      version: 1,
+      project: {
+        id: "monje-german",
+        phase: "halted",
+        halted: true,
+        stopReason: "terminal",
+        recordId: 7,
+        jobId: "job-1",
+        jobStatus: "failed",
+      },
+    });
+    const created = [];
+    let status = "failed";
+    const orchestrator = new QueueOrchestrator({
+      profile: monjeGerman,
+      nocodb: fakeNoco(records),
+      avatarforge: {
+        async prepareJob(row) { return row; },
+        async getJob(id) {
+          assert.equal(id, "job-1");
+          return { id, status, completed_at: "2026-12-04T03:00:00.000Z" };
+        },
+        async retryJob() { assert.fail("No debe reintentar un job completado"); },
+        async createJob(next) {
+          created.push(next.Id);
+          return { jobId: "job-2", status: "queued" };
+        },
+      },
+      store,
+      pollIntervalMs: 60_000,
+      timezone: "America/Mexico_City",
+    });
+
+    try {
+      await orchestrator.init();
+      await orchestrator.checkHaltedJob();
+      assert.equal(orchestrator.publicState().halted, true);
+      assert.equal(records[0].Status, "Failed");
+
+      status = "completed";
+      await orchestrator[action]();
+      assert.equal(records[0].Status, "Done 03/12");
+      assert.equal(records[0].AvatarForgeJobId, "job-1");
+      assert.equal(records[1].Status, "Ready");
+      assert.deepEqual(created, []);
+      assert.equal((await store.load()).project.halted, false);
+
+      await orchestrator.start();
+      await waitFor(() => orchestrator.state.phase === "monitoring");
+      assert.deepEqual(created, [8]);
+    } finally {
+      orchestrator.shutdown();
+    }
+  });
+}
