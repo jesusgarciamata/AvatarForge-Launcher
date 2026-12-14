@@ -34,7 +34,7 @@ El servicio corre como usuario sin privilegios y conserva el estado en el volume
 
 ## Uso
 
-Selecciona **Monje German** y pulsa **Iniciar**. El launcher toma la primera fila `Ready`, consulta el perfil y el catálogo de AvatarForge, y envía el job con el guion y la voz del preset. Siempre pide generar una miniatura. Si la fila contiene una referencia, la agrega al job.
+Selecciona **Monje German** y pulsa **Iniciar**. El launcher toma la primera fila `Ready`, consulta el perfil y el catálogo de AvatarForge, y envía el job con el guion y la voz que tiene guardada el perfil en AvatarForge en ese momento. Si el perfil no devuelve una voz válida, el panel detiene el envío. Siempre pide generar una miniatura. Si la fila contiene una referencia, la agrega al job.
 
 Al recibir `job_id` guarda el ID y marca la fila `Processing`. Consulta el job cada cinco minutos. Al recibir `completed`, guarda `Done DD/MM` usando la fecha de AvatarForge en la zona horaria configurada y toma la siguiente fila. Si el job falla o se cancela, marca `Failed` y detiene la cola.
 

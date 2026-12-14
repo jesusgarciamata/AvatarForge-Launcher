@@ -22,9 +22,18 @@ async function waitFor(predicate, timeoutMs = 1_000) {
   }
 }
 
-test("resuelve el look vigente y envía un payload plano con miniatura opcional", async (t) => {
+test("envía la voz actual del perfil y resuelve el look con miniatura opcional", async (t) => {
   const calls = [];
   const freshLook = "https://image.example/monje.jpg";
+  const voice = {
+    method: "fishAudio",
+    provider: "fishAudio",
+    voiceId: "fish-custom-id",
+    model: "s1",
+    voiceSettings: { speed: 1.1 },
+  };
+  let savedVoice = voice;
+  let expectedVoice = voice;
   t.mock.method(globalThis, "fetch", async (url, request) => {
     const path = new URL(url).pathname;
     calls.push([path, request.method]);
@@ -33,6 +42,7 @@ test("resuelve el look vigente y envía un payload plano con miniatura opcional"
       return Response.json({
         id: monjeGerman.avatarProfileId,
         look: { avatar_id: "new-avatar", avatar_group_id: "new-group", look_id: "new-look" },
+        voice: savedVoice,
       });
     }
     if (path.endsWith("/catalog")) return Response.json({ avatars: [] });
@@ -49,7 +59,7 @@ test("resuelve el look vigente y envía un payload plano con miniatura opcional"
     assert.equal(body.mode, "standard");
     assert.equal(body.language, "German");
     assert.equal(body.avatarProfileId, monjeGerman.avatarProfileId);
-    assert.equal(body.voice.provider, "inworldOfficial");
+    assert.deepEqual(body.voice, expectedVoice);
     assert.equal(body.aiAvatar.selectedLook.imageUrl, freshLook);
     assert.equal(body.aiAvatar.lookId, "new-look");
     assert.equal(body.generateThumbnail, true);
@@ -63,6 +73,27 @@ test("resuelve el look vigente y envía un payload plano con miniatura opcional"
   const payload = await client.prepareJob(record, monjeGerman);
   assert.deepEqual(await client.createJob(payload), { jobId: "job-1", status: "queued" });
   assert.deepEqual(calls.slice(-2), [["/api/v1/avatars/catalog/refresh", "POST"], ["/api/v1/jobs", "POST"]]);
+
+  savedVoice = {
+    method: "fishAudio",
+    provider: "fishAudio",
+    voice_id: "fish-new-custom-id",
+    model: "s1",
+    voice_settings: { speed: 0.9 },
+  };
+  expectedVoice = { ...voice, voiceId: "fish-new-custom-id", voiceSettings: { speed: 0.9 } };
+  await client.createJob(await client.prepareJob(record, monjeGerman));
+
+  const callsBefore = calls.length;
+  savedVoice = { method: "fishAudio", provider: "fishAudio" };
+  await assert.rejects(() => client.prepareJob(record, monjeGerman), { code: "missing_profile_voice_id" });
+  savedVoice = null;
+  await assert.rejects(() => client.prepareJob(record, monjeGerman), { code: "invalid_profile_voice" });
+  assert.deepEqual(calls.slice(callsBefore), [
+    [`/api/v1/avatars/${monjeGerman.avatarProfileId}`, "GET"],
+    [`/api/v1/avatars/${monjeGerman.avatarProfileId}`, "GET"],
+  ]);
+
   assert.deepEqual(readVideoFields({ ...record, "Thumb Reference URL": " " }), {
     videoTitle: record.Title, customScript: record.Script,
   });

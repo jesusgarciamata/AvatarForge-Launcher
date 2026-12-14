@@ -41,6 +41,40 @@ function findCatalogLook(catalog, selection) {
   return null;
 }
 
+function readProfileVoice(voice, profileName) {
+  if (!voice || typeof voice.method !== "string" || !voice.method.trim() ||
+      typeof voice.provider !== "string" || !voice.provider.trim()) {
+    throw new ApiError(`El perfil ${profileName} no devolvió una voz válida. Guarda la voz en AvatarForge y reintenta`, {
+      code: "invalid_profile_voice",
+    });
+  }
+
+  const payload = { method: voice.method, provider: voice.provider };
+  const fields = {
+    voiceId: "voice_id",
+    model: "model",
+    customVoiceUrl: "custom_voice_url",
+    voiceSettings: "voice_settings",
+    realismMode: "realism_mode",
+    realismSmart: "realism_smart",
+    outsideMode: "outside_mode",
+    outsideEnvironment: "outside_environment",
+  };
+  for (const [name, alias] of Object.entries(fields)) {
+    if (Object.hasOwn(voice, name)) payload[name] = voice[name];
+    else if (Object.hasOwn(voice, alias)) payload[name] = voice[alias];
+  }
+
+  const usesFishAudio = [voice.method, voice.provider].some((value) =>
+    value.toLowerCase().replace(/[\s_-]/g, "").startsWith("fishaudio"));
+  if (usesFishAudio && (typeof payload.voiceId !== "string" || !payload.voiceId.trim())) {
+    throw new ApiError(`La voz Fish Audio de ${profileName} no devolvió un ID. Guarda el ID personalizado en AvatarForge y reintenta`, {
+      code: "missing_profile_voice_id",
+    });
+  }
+  return payload;
+}
+
 function avatarSettings(selection, { avatar, look }) {
   const selectedLook = {
     lookId: selection.lookId,
@@ -104,6 +138,7 @@ export class AvatarForgeClient {
     if (profile?.id !== preset.avatarProfileId) {
       throw new ApiError("AvatarForge no devolvió el perfil solicitado", { code: "invalid_avatar_profile" });
     }
+    const voice = readProfileVoice(profile.voice, preset.name);
     const saved = profile.look ?? {};
     const selection = {
       avatarId: saved.avatar_id ?? saved.avatarId ?? preset.look.avatarId,
@@ -123,6 +158,7 @@ export class AvatarForgeClient {
       ...preset.payload,
       ...fields,
       avatarProfileId: preset.avatarProfileId,
+      voice,
       aiAvatar: avatarSettings(selection, match),
     };
   }
