@@ -9,6 +9,39 @@ function safeBodyText(text) {
   }
 }
 
+function diagnosticText(value) {
+  if (typeof value !== "string") return "";
+  return value
+    .slice(0, 500)
+    .replace(/https?:\/\/[^\s"'<>]+/gi, "[URL]")
+    .replace(/\bBearer\s+[^\s,;"']+/gi, "[credencial]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240);
+}
+
+function validationIssue(issue) {
+  if (typeof issue === "string") return diagnosticText(issue);
+  if (!issue || typeof issue !== "object") return "";
+  const path = issue.path ?? issue.field ?? issue.loc;
+  const field = diagnosticText(Array.isArray(path) ? path.join(".") : path);
+  const reason = diagnosticText(issue.reason ?? issue.message ?? issue.msg);
+  return [field, reason].filter(Boolean).join(": ");
+}
+
+function responseDetails(body) {
+  if (!body || typeof body !== "object") return [];
+  const details = [diagnosticText(body.error ?? body.message)];
+  if (typeof body.code === "string" && /^[a-z0-9_]{1,80}$/i.test(body.code)) {
+    details.push(body.code);
+  }
+  for (const value of [body.details, body.errors, body.detail]) {
+    const issues = Array.isArray(value) ? value : [value];
+    details.push(...issues.slice(0, 6).map(validationIssue));
+  }
+  return [...new Set(details.filter(Boolean))].slice(0, 8);
+}
+
 export async function requestJson(url, {
   method = "GET",
   headers = {},
@@ -38,8 +71,10 @@ export async function requestJson(url, {
   const text = await response.text();
   const parsed = safeBodyText(text);
   if (!response.ok) {
-    const detail = typeof parsed === "object" && parsed?.error ? `: ${parsed.error}` : "";
-    throw new ApiError(`La API respondió HTTP ${response.status}${detail}`, {
+    const target = new URL(url);
+    const details = responseDetails(parsed);
+    const suffix = details.length ? `: ${details.join(" | ")}` : "";
+    throw new ApiError(`${method} ${target.host}${target.pathname} respondió HTTP ${response.status}${suffix}`, {
       status: response.status,
       body: parsed,
       code: "upstream_error",

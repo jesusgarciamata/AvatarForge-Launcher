@@ -106,6 +106,25 @@ test("rechaza un registro incompleto antes de llamar AvatarForge", () => {
   );
 });
 
+test("muestra el endpoint y el campo que AvatarForge rechaza", async (t) => {
+  const client = new AvatarForgeClient({ baseUrl: "http://avatarforge:8000", apiKey: "mock" });
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({
+    error: "Validation failed",
+    code: "invalid_voice",
+    details: ["Check the saved avatar voice"],
+    errors: [
+      { path: ["voice", "voiceId"], message: "Required" },
+      { path: "aiAvatar.lookImageUrl", reason: "Unable to fetch https://example.com/look?signature=mock-secret" },
+    ],
+  }, { status: 400 }));
+
+  await assert.rejects(() => client.createJob({}), {
+    status: 400,
+    message: "POST avatarforge:8000/api/v1/jobs respondió HTTP 400: Validation failed | invalid_voice | Check the saved avatar voice | voice.voiceId: Required | aiAvatar.lookImageUrl: Unable to fetch [URL]",
+  });
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
 test("forma el estado Done con día y mes", () => {
   assert.equal(
     completionStatus("America/Mexico_City", new Date("2026-11-15T18:00:00.000Z")),
