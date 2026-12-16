@@ -246,6 +246,43 @@ function fakeNoco(records) {
   };
 }
 
+test("un rechazo de AvatarForge queda en stderr y en el panel", async (t) => {
+  const stderr = t.mock.method(console, "error", () => {});
+  const client = new AvatarForgeClient({ baseUrl: "http://avatarforge:8000", apiKey: "mock" });
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    error: "Validation failed",
+    details: ["voice.voiceSettings.top_p is not supported"],
+    payload: { customScript: "guion privado" },
+  }, { status: 400 }));
+  const rows = [{ ...record }];
+  const orchestrator = new QueueOrchestrator({
+    profile: monjeGerman,
+    nocodb: fakeNoco(rows),
+    avatarforge: {
+      async prepareJob(row) { return row; },
+      createJob: client.createJob.bind(client),
+    },
+    store: memoryStore(),
+    pollIntervalMs: 60_000,
+    timezone: "America/Mexico_City",
+  });
+
+  await orchestrator.start();
+  await waitFor(() => orchestrator.state.halted && !orchestrator.busy);
+  assert.equal(stderr.mock.callCount(), 1);
+  const [line] = stderr.mock.calls[0].arguments;
+  const entry = JSON.parse(line);
+  assert.equal(entry.event, "queue.halted");
+  assert.equal(entry.profile, "monje-german");
+  assert.equal(entry.phase, "creating");
+  assert.equal(entry.recordId, record.Id);
+  assert.equal(entry.status, 400);
+  assert.equal(entry.message, orchestrator.publicState().error);
+  assert.match(entry.message, /POST avatarforge:8000\/api\/v1\/jobs.*voiceSettings\.top_p/);
+  assert.doesNotMatch(line, /guion privado|customScript|Authorization/);
+  assert.equal(rows[0].Status, "Failed");
+});
+
 test("completa un job y continúa hasta que no existan Ready", async () => {
   const records = [{ ...record }];
   const orchestrator = new QueueOrchestrator({
@@ -273,7 +310,8 @@ test("completa un job y continúa hasta que no existan Ready", async () => {
   }
 });
 
-test("failed detiene la cola y no procesa el siguiente Ready", async () => {
+test("failed detiene la cola, registra el fallo y no procesa el siguiente Ready", async (t) => {
+  const stderr = t.mock.method(console, "error", () => {});
   const records = [{ ...record }, { ...record, Id: 8, Title: "Second" }];
   let created = 0;
   const orchestrator = new QueueOrchestrator({
@@ -285,7 +323,7 @@ test("failed detiene la cola y no procesa el siguiente Ready", async () => {
         created += 1;
         return { jobId: "job-1", status: "queued" };
       },
-      async getJob() { return { id: "job-1", status: "failed" }; },
+      async getJob() { return { id: "job-1", status: "failed", error: "Voice provider timed out" }; },
     },
     store: memoryStore(),
     pollIntervalMs: 60_000,
@@ -300,6 +338,12 @@ test("failed detiene la cola y no procesa el siguiente Ready", async () => {
     assert.equal(records[0].Status, "Failed");
     assert.equal(records[1].Status, "Ready");
     assert.equal(created, 1);
+    const entries = stderr.mock.calls.map(({ arguments: [line] }) => JSON.parse(line));
+    assert.deepEqual(entries.map(({ event, jobId }) => [event, jobId]), [
+      ["queue.job_failure_detail", "job-1"],
+      ["queue.halted", "job-1"],
+    ]);
+    assert.equal(entries[0].message, "Voice provider timed out");
   } finally {
     orchestrator.shutdown();
   }

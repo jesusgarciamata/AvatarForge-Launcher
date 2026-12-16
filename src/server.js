@@ -10,6 +10,7 @@ import { AvatarForgeClient } from "./avatarforge.js";
 import { StateStore } from "./state-store.js";
 import { QueueOrchestrator } from "./orchestrator.js";
 import { monjeGerman } from "./profiles.js";
+import { logError } from "./logger.js";
 
 const config = loadConfig();
 const auth = createAuth(config);
@@ -169,7 +170,7 @@ async function handler(request, response) {
 
     return json(response, 404, { error: "No encontrado" });
   } catch (error) {
-    console.error(error.message);
+    logError("http.request_error", error, { method: request.method, path: url.pathname });
     const safe = publicError(error);
     return json(response, safe.status, { error: safe.message, code: safe.code });
   }

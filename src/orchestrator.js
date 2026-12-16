@@ -1,4 +1,5 @@
 import { ApiError } from "./api-error.js";
+import { logError } from "./logger.js";
 
 const WAITING_STATUSES = new Set(["queued", "running", "paused", "pausing"]);
 const FAILED_STATUSES = new Set(["failed", "canceled", "cancelled"]);
@@ -63,6 +64,17 @@ export class QueueOrchestrator {
     return { ...this.state, busy: this.busy };
   }
 
+  logError(event, error, context = {}) {
+    logError(event, error, {
+      profile: this.profile.id,
+      phase: this.state.phase,
+      recordId: this.state.recordId,
+      jobId: this.state.jobId,
+      jobStatus: this.state.jobStatus,
+      ...context,
+    });
+  }
+
   async persist(state = this.state) {
     state.updatedAt = isoNow();
     await this.store.save({ version: 1, project: state, updatedAt: state.updatedAt });
@@ -106,7 +118,7 @@ export class QueueOrchestrator {
         this.schedulePoll(0);
       }
     } catch (error) {
-      await this.halt(`No se pudo recuperar el estado: ${error.message}`, "operational");
+      await this.halt(`No se pudo recuperar el estado: ${error.message}`, "operational", null, error);
     }
   }
 
@@ -196,7 +208,13 @@ export class QueueOrchestrator {
         await this.halt(`La fila Ready ya tiene ${this.jobIdField}. Verifica el job existente antes de volver a enviarla`, "operational");
         return;
       }
-      const payload = await this.avatarforge.prepareJob(record, this.profile);
+      let payload;
+      try {
+        payload = await this.avatarforge.prepareJob(record, this.profile);
+      } catch (error) {
+        await this.halt(error.message, "operational", record, error);
+        return;
+      }
       this.state = {
         ...this.state,
         phase: "creating",
@@ -218,7 +236,7 @@ export class QueueOrchestrator {
         } catch (updateError) {
           error.message = `${error.message}. Tampoco se pudo marcar Failed: ${updateError.message}`;
         }
-        await this.halt(error.message, "submission", record);
+        await this.halt(error.message, "submission", record, error);
         return;
       }
 
@@ -238,7 +256,7 @@ export class QueueOrchestrator {
       await this.persist();
       this.schedulePoll(this.pollIntervalMs);
     } catch (error) {
-      await this.halt(error.message, "operational");
+      await this.halt(error.message, "operational", null, error);
     } finally {
       this.busy = false;
     }
@@ -250,7 +268,7 @@ export class QueueOrchestrator {
     this.state.nextCheckAt = next.toISOString();
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.poll().catch((error) => console.error("Error de polling", error));
+      this.poll().catch((error) => this.logError("queue.poll_unhandled", error));
     }, delayMs);
   }
 
@@ -297,10 +315,14 @@ export class QueueOrchestrator {
       }
 
       if (FAILED_STATUSES.has(status)) {
+        if (typeof job.error === "string" && job.error.trim()) {
+          this.logError("queue.job_failure_detail", job.error);
+        }
         await this.halt(`AvatarForge terminó con estado ${status}. No se procesará el siguiente registro`, "terminal");
         try {
           await this.nocodb.updateRecord(this.state.recordId, { Status: "Failed", [this.jobIdField]: this.state.jobId });
         } catch (error) {
+          this.logError("queue.mark_failed_error", error);
           this.state.error += `. NocoDB no pudo guardar Failed: ${error.message}`;
           await this.persist();
         }
@@ -312,8 +334,9 @@ export class QueueOrchestrator {
       this.state.lastCheckedAt = isoNow();
       this.state.error = error.message;
       if ([401, 403, 404].includes(error.status)) {
-        await this.halt(error.message, "operational");
+        await this.halt(error.message, "operational", null, error);
       } else {
+        this.logError("queue.poll_error", error);
         this.state.message = "La consulta falló. Se reintentará en el siguiente intervalo";
         await this.persist();
         this.schedulePoll(this.pollIntervalMs);
@@ -420,7 +443,11 @@ export class QueueOrchestrator {
     }
   }
 
-  async halt(message, reason, record = null) {
+  async halt(message, reason, record = null, error = message) {
+    this.logError("queue.halted", error, {
+      reason,
+      recordId: record?.Id ?? this.state.recordId,
+    });
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.state = {
@@ -448,7 +475,7 @@ export class QueueOrchestrator {
 
   defer(callback, delayMs) {
     setTimeout(() => {
-      Promise.resolve(callback()).catch((error) => console.error("Error de tarea", error));
+      Promise.resolve().then(callback).catch((error) => this.logError("queue.task_unhandled", error));
     }, delayMs);
   }
 

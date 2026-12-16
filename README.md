@@ -32,6 +32,8 @@ Compose publica el panel en `127.0.0.1:8068` del host. Puedes cambiar el puerto 
 
 El servicio corre como usuario sin privilegios y conserva el estado en el volumen `avatarforge-launcher-data`. Mantén una sola instancia de la app por tabla y conserva ese volumen al actualizar el servicio.
 
+Los errores del launcher aparecen en **Logs** del servicio en Coolify o con `docker compose logs -f avatarforge-launcher`. Cada entrada incluye el evento y, cuando está disponible, el perfil, la fila, el ID del job y el detalle de la API.
+
 ## Uso
 
 Selecciona **Monje German** y pulsa **Iniciar**. El launcher toma la primera fila `Ready`, consulta el perfil y el catálogo de AvatarForge, y envía el job con el guion y la voz que tiene guardada el perfil en AvatarForge en ese momento. Si el perfil no devuelve una voz válida, el panel detiene el envío. Siempre pide generar una miniatura. Si la fila contiene una referencia, la agrega al job.
