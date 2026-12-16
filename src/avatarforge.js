@@ -1,6 +1,12 @@
 import { ApiError } from "./api-error.js";
 import { requestJson } from "./http.js";
 
+const UNSUPPORTED_S3_PRO_FREE_SETTINGS = new Set([
+  "normalizeloudness",
+  "topp",
+  "textnormalization",
+]);
+
 function availableImage(value) {
   if (typeof value !== "string") return false;
   try {
@@ -71,6 +77,15 @@ function readProfileVoice(voice, profileName) {
     throw new ApiError(`La voz Fish Audio de ${profileName} no devolvió un ID. Guarda el ID personalizado en AvatarForge y reintenta`, {
       code: "missing_profile_voice_id",
     });
+  }
+
+  if (usesFishAudio && payload.model === "s3-pro-free" &&
+      payload.voiceSettings && typeof payload.voiceSettings === "object" &&
+      !Array.isArray(payload.voiceSettings)) {
+    payload.voiceSettings = Object.fromEntries(
+      Object.entries(payload.voiceSettings).filter(([key]) =>
+        !UNSUPPORTED_S3_PRO_FREE_SETTINGS.has(key.replace(/_/g, "").toLowerCase())),
+    );
   }
   return payload;
 }

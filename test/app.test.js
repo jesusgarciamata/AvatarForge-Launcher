@@ -84,6 +84,23 @@ test("envía la voz actual del perfil y resuelve el look con miniatura opcional"
   expectedVoice = { ...voice, voiceId: "fish-new-custom-id", voiceSettings: { speed: 0.9 } };
   await client.createJob(await client.prepareJob(record, monjeGerman));
 
+  const mixedSettings = {
+    speed: 0.95,
+    normalize_loudness: true,
+    top_p: 0.7,
+    text_normalization: false,
+    normalizeLoudness: true,
+    topP: 0.7,
+    textNormalization: false,
+  };
+  savedVoice = { ...voice, model: "s3-pro-free", voiceSettings: mixedSettings };
+  expectedVoice = { ...voice, model: "s3-pro-free", voiceSettings: { speed: 0.95 } };
+  await client.createJob(await client.prepareJob(record, monjeGerman));
+
+  savedVoice = { ...voice, voiceSettings: mixedSettings };
+  expectedVoice = savedVoice;
+  await client.createJob(await client.prepareJob(record, monjeGerman));
+
   const callsBefore = calls.length;
   savedVoice = { method: "fishAudio", provider: "fishAudio" };
   await assert.rejects(() => client.prepareJob(record, monjeGerman), { code: "missing_profile_voice_id" });
