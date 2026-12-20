@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AvatarForgeClient, readVideoFields } from "../src/avatarforge.js";
-import { monjeGerman, abroad } from "../src/profiles.js";
+import { monjeGerman, abroad, sisterSofia } from "../src/profiles.js";
+import { loadConfig } from "../src/config.js";
 import { NocoDbClient } from "../src/nocodb.js";
 import { QueueOrchestrator, completionStatus } from "../src/orchestrator.js";
 
@@ -203,6 +204,87 @@ test("muestra el endpoint y el campo que AvatarForge rechaza", async (t) => {
     message: "POST avatarforge:8000/api/v1/jobs respondió HTTP 400: Validation failed | invalid_voice | Check the saved avatar voice | voice.voiceId: Required | aiAvatar.lookImageUrl: Unable to fetch [URL]",
   });
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("sisterSofia envía los parámetros del raw y conserva el look elegido", async (t) => {
+  const profileId = "8fc41ce1-ce52-4069-86e1-91800f20495c";
+  const avatarId = "520c199ba93c44f2b5552fc848cc0f6b";
+  const lookId = "e6b3a3ab049240cd8dacd89d1e860ad3";
+  const otherLook = "5eac93a3efbb4782a02f0c97b48f65a4";
+  const photoUrl = "https://example.com/sofia.jpg";
+  let submitted = null;
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    const path = new URL(url).pathname;
+    if (path === `/api/v1/avatars/${profileId}`) return Response.json({
+      id: profileId,
+      look: { avatar_id: avatarId, avatar_group_id: avatarId, look_id: otherLook },
+      voice: { method: "fishAudio", provider: "fishAudio", model: "s3-pro-free", voiceId: "wrong-voice" },
+    });
+    if (path === "/api/v1/avatars/catalog") return Response.json({ avatars: [{
+      name: "irina", avatar_id: avatarId, group_id: avatarId,
+      looks: [
+        { look_id: otherLook, name: "Irina in her habit", image_url: "https://example.com/other.jpg" },
+        { look_id: lookId, name: "Irina in her habit", image_url: photoUrl },
+        { look_id: avatarId, name: "irina", image_url: "https://example.com/primary.jpg" },
+      ],
+    }] });
+    assert.equal(path, "/api/v1/jobs");
+    submitted = JSON.parse(request.body);
+    return Response.json({ job_id: "sofia-job", status: "queued" }, { status: 201 });
+  });
+
+  const client = new AvatarForgeClient({ baseUrl: "https://api.example", apiKey: "test" });
+  const payload = await client.prepareJob(record, sisterSofia);
+  await client.createJob(payload);
+  assert.equal(submitted.avatarProfileId, profileId);
+  assert.equal(submitted.keepLook, true);
+  assert.equal(submitted.aiAvatar.lookId, lookId);
+  assert.equal(submitted.aiAvatar.selectedLook.lookId, lookId);
+  assert.equal(submitted.aiAvatar.lookImageUrl, photoUrl);
+  assert.equal(submitted.aiAvatar.selectedAvatar.primaryLookId, avatarId);
+  assert.equal(submitted.aiAvatar.avatarGroupId, avatarId);
+  assert.deepEqual(submitted.voice, {
+    method: "inworld", provider: "inworldOfficial",
+    voiceId: "default-w4wr1yolgk-0m-8xftjcjw__southern", model: "inworld-tts-2",
+    customVoiceUrl: null,
+    voiceSettings: { speed: 1, deliveryMode: "BALANCED", textNormalization: "ON" },
+    realismMode: "off", realismSmart: false, outsideMode: "off", outsideEnvironment: "meadow",
+  });
+  assert.equal(submitted.mode, "standard");
+  assert.equal(submitted.format, "Documentary");
+  assert.equal(submitted.language, "English");
+  assert.equal(submitted.videoTitle, record.Title);
+  assert.equal(submitted.customScript, record.Script);
+  assert.equal(submitted.referenceThumbnailUrl, record["Thumb Reference URL"]);
+  assert.equal(submitted.generateThumbnail, true);
+  assert.equal(submitted.backgroundMusic, "off");
+  assert.equal(submitted.soundEffects, "off");
+  assert.equal(submitted.captions.enabled, false);
+  for (const field of ["style", "thumbnailCount", "videoIdentity", "generationSettings", "generationSnapshot"]) {
+    assert.equal(field in submitted, false);
+  }
+  assert.equal("referenceThumbnailUrl" in await client.prepareJob({ ...record, "Thumb Reference URL": "" }, sisterSofia), false);
+});
+
+test("la tabla de sisterSofia tiene valor predeterminado y admite la variable de entorno", (t) => {
+  const env = {
+    DASHBOARD_USERNAME: "test", DASHBOARD_PASSWORD: "test",
+    SESSION_SECRET: "test-session-secret-for-config-123",
+    NOCODB_BASE_URL: "http://nocodb:8080", NOCODB_API_TOKEN: "test",
+    NOCODB_TABLE_ID: "monk-table", AVATARFORGE_BASE_URL: "http://avatarforge:8000",
+    AVATARFORGE_API_KEY: "test", NOCODB_SISTERSOFIA_TABLE_ID: "",
+  };
+  const before = { ...process.env };
+  t.after(() => {
+    for (const key of Object.keys(env)) {
+      if (before[key] === undefined) delete process.env[key];
+      else process.env[key] = before[key];
+    }
+  });
+  Object.assign(process.env, env);
+  assert.equal(loadConfig().nocodb.sisterSofiaTableId, "m1015gsicadsmgy");
+  process.env.NOCODB_SISTERSOFIA_TABLE_ID = "sofia-table";
+  assert.equal(loadConfig().nocodb.sisterSofiaTableId, "sofia-table");
 });
 
 test("forma el estado Done con día y mes", () => {

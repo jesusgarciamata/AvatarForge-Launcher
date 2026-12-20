@@ -9,7 +9,7 @@ import { NocoDbClient } from "./nocodb.js";
 import { AvatarForgeClient } from "./avatarforge.js";
 import { StateStore } from "./state-store.js";
 import { QueueOrchestrator } from "./orchestrator.js";
-import { monjeGerman, abroad } from "./profiles.js";
+import { monjeGerman, abroad, sisterSofia } from "./profiles.js";
 import { logError } from "./logger.js";
 
 const config = loadConfig();
@@ -28,6 +28,11 @@ const projects = [
     },
     tableId: config.nocodb.abroadTableId,
     stateFile: join(dirname(config.stateFile), `abroad-${basename(config.stateFile)}`),
+  },
+  {
+    profile: sisterSofia,
+    tableId: config.nocodb.sisterSofiaTableId,
+    stateFile: join(dirname(config.stateFile), `sister-sofia-${basename(config.stateFile)}`),
   },
 ];
 if (new Set(projects.map((project) => project.tableId)).size !== projects.length) {

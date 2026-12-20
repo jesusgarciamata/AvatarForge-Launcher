@@ -73,3 +73,43 @@ export const abroad = {
     captions: { enabled: false },
   },
 };
+
+export const sisterSofia = {
+  id: "sister-sofia",
+  name: "sisterSofia",
+  avatarProfileId: "8fc41ce1-ce52-4069-86e1-91800f20495c",
+  look: {
+    avatarId: "520c199ba93c44f2b5552fc848cc0f6b",
+    groupId: "520c199ba93c44f2b5552fc848cc0f6b",
+    lookId: "e6b3a3ab049240cd8dacd89d1e860ad3",
+  },
+  voice: {
+    method: "inworld",
+    provider: "inworldOfficial",
+    voiceId: "default-w4wr1yolgk-0m-8xftjcjw__southern",
+    model: "inworld-tts-2",
+    customVoiceUrl: null,
+    voiceSettings: {
+      speed: 1,
+      deliveryMode: "BALANCED",
+      textNormalization: "ON",
+    },
+    realismMode: "off",
+    realismSmart: false,
+    outsideMode: "off",
+    outsideEnvironment: "meadow",
+  },
+  payload: {
+    mode: "standard",
+    format: "Documentary",
+    language: "English",
+    keepLook: true,
+    generateThumbnail: true,
+    backgroundMusic: "off",
+    soundEffects: "off",
+    ctaEnabled: false,
+    ebookPromoEnabled: false,
+    descriptionEbookEnabled: false,
+    captions: { enabled: false },
+  },
+};

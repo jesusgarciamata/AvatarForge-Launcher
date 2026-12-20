@@ -77,6 +77,7 @@ export function loadConfig() {
       baseId: process.env.NOCODB_BASE_ID?.trim() || "",
       tableId: required("NOCODB_TABLE_ID"),
       abroadTableId: process.env.NOCODB_ABROAD_TABLE_ID?.trim() || "mg6w62rrlz76jww",
+      sisterSofiaTableId: process.env.NOCODB_SISTERSOFIA_TABLE_ID?.trim() || "m1015gsicadsmgy",
       jobIdField: process.env.NOCODB_JOB_ID_FIELD?.trim() || "AvatarForgeJobId",
     },
     avatarforge: {

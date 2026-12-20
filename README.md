@@ -1,10 +1,10 @@
 # AvatarForge-Launcher
 
-Panel para enviar videos de **Monje German** y **Abroad** a AvatarForge usando colas independientes en NocoDB. Requiere Node.js 22 o superior y no tiene dependencias de npm.
+Panel para enviar videos de **Monje German**, **Abroad** y **sisterSofia** a AvatarForge usando colas independientes en NocoDB. Requiere Node.js 22 o superior y no tiene dependencias de npm.
 
 ## Configuración
 
-Ambas tablas de NocoDB usan la base `pfw1h1m0216m00u`. Monje German usa `m2d7o5vf0vwgkb5` y Abroad usa `mg6w62rrlz76jww`. El token de NocoDB debe tener acceso de lectura y escritura a ambas tablas.
+Las tres tablas de NocoDB usan la base `pfw1h1m0216m00u`. Monje German usa `m2d7o5vf0vwgkb5`, Abroad usa `mg6w62rrlz76jww` y sisterSofia usa `m1015gsicadsmgy`. El token de NocoDB debe tener acceso de lectura y escritura a las tres tablas.
 
 | Columna | Uso |
 | --- | --- |
@@ -36,9 +36,11 @@ Los errores del launcher aparecen en **Logs** del servicio en Coolify o con `doc
 
 ## Uso
 
-Selecciona **Monje German**, **Abroad** o ambos y pulsa **Iniciar**. Cada proyecto toma una fila `Ready` de su propia tabla, consulta el perfil y el catálogo de AvatarForge y envía el job con su guion. Monje German usa la voz guardada en AvatarForge. Abroad usa Fish Audio `s3-pro-free` con ID `48b83695ea7f4b2d8ebcd63a0775a3bd` y el perfil Green. Siempre pide generar una miniatura. Si la fila contiene una referencia, la agrega al job.
+Selecciona uno o varios proyectos y pulsa **Iniciar**. Cada proyecto toma una fila `Ready` de su propia tabla, consulta el perfil y el catálogo de AvatarForge y envía el job con su guion. Monje German usa la voz guardada en AvatarForge. Abroad usa Fish Audio `s3-pro-free` con ID `48b83695ea7f4b2d8ebcd63a0775a3bd` y el perfil Green. Siempre pide generar una miniatura. Si la fila contiene una referencia, la agrega al job.
 
 Abroad usa la misma base y la tabla `mg6w62rrlz76jww` por defecto. Puedes cambiarla con `NOCODB_ABROAD_TABLE_ID`. El perfil Green usa el ID `5d8a4623-2f2b-49d7-b97a-98558774196d` (configurable con `AVATARFORGE_ABROAD_PROFILE_ID`). Envía el look Photo Avatar (`d20402d6db044f8dba9b428be6347051`) con `keepLook: true` para conservarlo aunque la rotación esté activada. Usa inglés por defecto (`AVATARFORGE_ABROAD_LANGUAGE`) e hereda los ajustes de generación del perfil Green, con música, efectos, CTA, promoción y captions desactivados como en el job manual. El volumen existente conserva el estado de Monje German y guarda el estado de Abroad en un archivo independiente.
+
+sisterSofia usa la tabla `m1015gsicadsmgy` (`NOCODB_SISTERSOFIA_TABLE_ID`), el perfil `8fc41ce1-ce52-4069-86e1-91800f20495c` y la voz Inworld `inworld-tts-2` con ID `default-w4wr1yolgk-0m-8xftjcjw__southern`. Utiliza el look Irina in her habit (`e6b3a3ab049240cd8dacd89d1e860ad3`) con `keepLook: true`, idioma inglés, y los ajustes de generación de su perfil. Su estado se guarda en un archivo independiente dentro del mismo volumen Docker.
 
 Al recibir `job_id` guarda el ID y marca la fila `Processing`. Consulta el job cada cinco minutos. Al recibir `completed`, guarda `Done DD/MM` usando la fecha de AvatarForge en la zona horaria configurada y toma la siguiente fila. Si el job falla o se cancela, marca `Failed` y detiene la cola.
 
