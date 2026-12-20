@@ -98,6 +98,10 @@ th { color: var(--muted); background: #fafcfb; font-size: 0.875rem; }
 input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--green); }
 .job-title { min-width: 220px; font-size: 0.92rem; }
 .job-meta { margin-top: 3px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; }
+.row-message { margin-top: 6px; color: var(--muted); font-size: 0.875rem; }
+.row-error { margin-top: 8px; color: var(--red); font-size: 0.875rem; overflow-wrap: anywhere; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.row-actions .button:not([hidden]) { margin-top: 8px; }
 
 .status {
   display: inline-flex;

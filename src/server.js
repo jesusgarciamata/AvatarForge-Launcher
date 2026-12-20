@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.js";
 import { createAuth } from "./auth.js";
@@ -9,7 +9,7 @@ import { NocoDbClient } from "./nocodb.js";
 import { AvatarForgeClient } from "./avatarforge.js";
 import { StateStore } from "./state-store.js";
 import { QueueOrchestrator } from "./orchestrator.js";
-import { monjeGerman } from "./profiles.js";
+import { monjeGerman, abroad } from "./profiles.js";
 import { logError } from "./logger.js";
 
 const config = loadConfig();
@@ -17,17 +17,34 @@ const auth = createAuth(config);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const publicDir = join(root, "public");
 
-const nocodb = new NocoDbClient({ ...config.nocodb, timeoutMs: config.httpTimeoutMs });
 const avatarforge = new AvatarForgeClient({ ...config.avatarforge, timeoutMs: config.httpTimeoutMs });
-const orchestrator = new QueueOrchestrator({
-  nocodb,
-  avatarforge,
-  profile: monjeGerman,
-  jobIdField: config.nocodb.jobIdField,
-  store: new StateStore(config.stateFile),
-  pollIntervalMs: config.pollIntervalMs,
-  timezone: config.timezone,
-});
+const projects = [
+  { profile: monjeGerman, tableId: config.nocodb.tableId, stateFile: config.stateFile },
+  {
+    profile: {
+      ...abroad,
+      avatarProfileId: config.avatarforge.abroadProfileId,
+      payload: { ...abroad.payload, language: config.avatarforge.abroadLanguage },
+    },
+    tableId: config.nocodb.abroadTableId,
+    stateFile: join(dirname(config.stateFile), `abroad-${basename(config.stateFile)}`),
+  },
+];
+if (new Set(projects.map((project) => project.tableId)).size !== projects.length) {
+  throw new Error("Cada proyecto necesita una tabla NocoDB distinta");
+}
+const orchestrators = new Map(projects.map(({ profile, tableId, stateFile }) => [
+  profile.id,
+  new QueueOrchestrator({
+    nocodb: new NocoDbClient({ ...config.nocodb, tableId, timeoutMs: config.httpTimeoutMs }),
+    avatarforge,
+    profile,
+    jobIdField: config.nocodb.jobIdField,
+    store: new StateStore(stateFile),
+    pollIntervalMs: config.pollIntervalMs,
+    timezone: config.timezone,
+  }),
+]));
 
 function securityHeaders(response) {
   response.setHeader("X-Content-Type-Options", "nosniff");
@@ -134,7 +151,7 @@ async function handler(request, response) {
 
     if (request.method === "GET" && url.pathname === "/api/projects") {
       return json(response, 200, {
-        projects: [orchestrator.publicState()],
+        projects: [...orchestrators.values()].map((item) => item.publicState()),
         pollIntervalMs: config.pollIntervalMs,
       });
     }
@@ -142,23 +159,40 @@ async function handler(request, response) {
     if (request.method === "POST" && url.pathname === "/api/projects/start") {
       rejectCrossSite(request);
       const body = await jsonBody(request);
-      if (!Array.isArray(body.projectIds) || !body.projectIds.includes(monjeGerman.id)) {
-        throw new ApiError(`Selecciona el proyecto ${monjeGerman.name}`, { status: 400, code: "project_required" });
+      if (!Array.isArray(body?.projectIds) || !body.projectIds.length) {
+        throw new ApiError("Selecciona al menos un proyecto", { status: 400, code: "project_required" });
       }
-      return json(response, 202, { project: await orchestrator.start() });
+      const ids = [...new Set(body.projectIds)];
+      if (ids.some((id) => !orchestrators.has(id))) {
+        throw new ApiError("Proyecto desconocido", { status: 400, code: "unknown_project" });
+      }
+      const results = await Promise.all(ids.map(async (id) => {
+        const orchestrator = orchestrators.get(id);
+        try {
+          return { id, project: await orchestrator.start() };
+        } catch (error) {
+          logError("http.project_start_error", error, { profile: id });
+          const safe = publicError(error);
+          return { id, project: orchestrator.publicState(), error: safe.message, code: safe.code, status: safe.status };
+        }
+      }));
+      if (results.every((result) => result.error)) {
+        const first = results[0];
+        return json(response, first.status, { error: results.map((result) => `${result.project.name}: ${result.error}`).join(" | "), code: first.code, results });
+      }
+      return json(response, 202, { results, project: results.length === 1 ? results[0].project : undefined });
     }
 
-    if (request.method === "POST" && url.pathname === `/api/projects/${monjeGerman.id}/retry`) {
+    const action = /^\/api\/projects\/([a-z-]+)\/(check|retry)$/.exec(url.pathname);
+    if (request.method === "POST" && action) {
       rejectCrossSite(request);
       await jsonBody(request);
-      await orchestrator.retry();
-      return json(response, 202, { project: orchestrator.publicState() });
-    }
-
-    if (request.method === "POST" && url.pathname === `/api/projects/${monjeGerman.id}/check`) {
-      rejectCrossSite(request);
-      await jsonBody(request);
-      return json(response, 200, { project: await orchestrator.checkHaltedJob() });
+      const orchestrator = orchestrators.get(action[1]);
+      if (!orchestrator) throw new ApiError("Proyecto desconocido", { status: 404 });
+      const retry = action[2] === "retry";
+      if (retry) await orchestrator.retry();
+      else await orchestrator.checkHaltedJob();
+      return json(response, retry ? 202 : 200, { project: orchestrator.publicState() });
     }
 
     if (request.method === "GET" && url.pathname === "/") {
@@ -176,14 +210,14 @@ async function handler(request, response) {
   }
 }
 
-await orchestrator.init();
+await Promise.all([...orchestrators.values()].map((item) => item.init()));
 const server = createServer(handler);
 server.listen(config.port, "0.0.0.0", () => {
   console.log(`AvatarForge-Launcher escuchando en el puerto ${config.port}`);
 });
 
 function shutdown() {
-  orchestrator.shutdown();
+  for (const orchestrator of orchestrators.values()) orchestrator.shutdown();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(1), 10_000).unref();
 }

@@ -1,20 +1,11 @@
-const elements = {
-  checkbox: document.querySelector("#monje-german-check"),
-  status: document.querySelector("#status"),
-  title: document.querySelector("#current-title"),
-  jobId: document.querySelector("#job-id"),
-  message: document.querySelector("#message"),
-  error: document.querySelector("#error"),
-  start: document.querySelector("#start"),
-  check: document.querySelector("#check"),
-  retry: document.querySelector("#retry"),
-  lastCheck: document.querySelector("#last-check"),
-  nextCheck: document.querySelector("#next-check"),
-  connection: document.querySelector("#connection"),
-};
-
-let actionPending = false;
-let stoppedProject = null;
+const rows = new Map();
+const container = document.querySelector("#project-rows");
+const template = document.querySelector("#project-row");
+const startButton = document.querySelector("#start");
+const connection = document.querySelector("#connection");
+const globalError = document.querySelector("#error");
+let starting = false;
+let refreshing = false;
 
 const phaseLabels = {
   idle: "En espera",
@@ -28,22 +19,16 @@ const phaseLabels = {
 };
 
 function formatDate(value) {
-  if (!value) return null;
+  if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("es-MX", {
-    dateStyle: "short",
-    timeStyle: "medium",
-  }).format(date);
+  return new Intl.DateTimeFormat("es-MX", { dateStyle: "short", timeStyle: "medium" }).format(date);
 }
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
     ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
   });
   const body = await response.json().catch(() => ({}));
   if (response.status === 401 && body.code === "unauthorized") {
@@ -54,89 +39,114 @@ async function api(path, options = {}) {
   return body;
 }
 
-function render(project) {
-  stoppedProject = project.halted ? project : null;
-  const phase = project.phase || "idle";
-  elements.status.textContent = phaseLabels[phase] || phase;
-  elements.status.className = `status status-${phase}`;
-  elements.title.textContent = project.title || "Sin trabajo activo";
-  elements.jobId.textContent = project.jobId ? `Job: ${project.jobId}` : "";
-  elements.message.textContent = project.message || "";
-  elements.error.hidden = !project.error;
-  elements.error.textContent = project.error || "";
-  elements.lastCheck.textContent = formatDate(project.lastCheckedAt) || "Todavía no realizada";
-  elements.nextCheck.textContent = formatDate(project.nextCheckAt) || "Sin programar";
+function showError(message) {
+  globalError.textContent = message || "";
+  globalError.hidden = !message;
+}
 
+function selectedIds() {
+  return [...rows].filter(([, row]) => row.checkbox.checked && !row.checkbox.disabled).map(([id]) => id);
+}
+
+function updateStart() {
+  startButton.disabled = starting || !selectedIds().length;
+}
+
+function createRow(project) {
+  const fragment = template.content.cloneNode(true);
+  const row = Object.fromEntries([...fragment.querySelectorAll("[data-field]")].map((element) => [element.dataset.field, element]));
+  row.checkbox.setAttribute("aria-label", `Seleccionar ${project.name}`);
+  row.checkbox.addEventListener("change", updateStart);
+  row.check.addEventListener("click", () => runRecovery(project.id, "check"));
+  row.retry.addEventListener("click", () => {
+    const prompt = row.project.stopReason === "submission"
+      ? "Confirma que revisaste AvatarForge y que el envío anterior no creó un job para esta fila."
+      : `¿Quieres reintentar la operación de ${row.project.name}?`;
+    if (confirm(prompt)) runRecovery(project.id, "retry");
+  });
+  rows.set(project.id, row);
+  container.append(fragment);
+  return row;
+}
+
+function render(project) {
+  const row = rows.get(project.id) || createRow(project);
+  row.project = project;
+  row.name.textContent = project.name;
+  const phase = project.phase || "idle";
+  row.status.textContent = phaseLabels[phase] || phase;
+  row.status.className = `status status-${phase}`;
+  row.title.textContent = project.title || "Sin trabajo activo";
+  row.jobId.textContent = project.jobId ? `Job: ${project.jobId}` : "";
+  row.message.textContent = project.message || "";
+  row.error.hidden = !project.error;
+  row.error.textContent = project.error || "";
+  row.times.textContent = [
+    project.lastCheckedAt && `Última consulta: ${formatDate(project.lastCheckedAt)}`,
+    project.nextCheckAt && `Próxima: ${formatDate(project.nextCheckAt)}`,
+  ].filter(Boolean).join(" · ");
   const running = project.queueActive || project.busy;
-  elements.start.disabled = running || project.halted;
-  elements.checkbox.disabled = running || project.halted;
-  elements.retry.hidden = !project.halted;
-  elements.retry.disabled = project.busy || actionPending;
-  elements.check.hidden = !project.halted || !project.jobId || project.recordId == null;
-  elements.check.disabled = project.busy || actionPending;
+  row.checkbox.disabled = running || project.halted || !!row.pending;
+  if (row.checkbox.disabled) row.checkbox.checked = false;
+  row.retry.hidden = !project.halted;
+  row.check.hidden = !project.halted || !project.jobId || project.recordId == null;
+  row.retry.disabled = row.check.disabled = project.busy || !!row.pending;
+  updateStart();
 }
 
 async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
   try {
-    const body = await api("/api/projects", { method: "GET", headers: {} });
-    render(body.projects[0]);
-    elements.connection.textContent = "Conectado";
-    elements.connection.classList.add("connection-ok");
+    const body = await api("/api/projects");
+    for (const project of body.projects) render(project);
+    connection.textContent = "Conectado";
+    connection.classList.add("connection-ok");
   } catch (error) {
-    elements.connection.textContent = "Sin conexión";
-    elements.connection.classList.remove("connection-ok");
-    elements.error.hidden = false;
-    elements.error.textContent = error.message;
-  }
-}
-
-elements.start.addEventListener("click", async () => {
-  if (!elements.checkbox.checked) {
-    elements.error.hidden = false;
-    elements.error.textContent = "Selecciona Monje German antes de iniciar.";
-    elements.checkbox.focus();
-    return;
-  }
-  elements.start.disabled = true;
-  try {
-    const body = await api("/api/projects/start", {
-      method: "POST",
-      body: JSON.stringify({ projectIds: ["monje-german"] }),
-    });
-    render(body.project);
-  } catch (error) {
-    elements.error.hidden = false;
-    elements.error.textContent = error.message;
+    connection.textContent = "Sin conexión";
+    connection.classList.remove("connection-ok");
+    showError(error.message);
   } finally {
-    await refresh();
-  }
-});
-
-async function runRecovery(action) {
-  if (actionPending) return;
-  actionPending = true;
-  elements.check.disabled = true;
-  elements.retry.disabled = true;
-  try {
-    const body = await api(`/api/projects/monje-german/${action}`, { method: "POST", body: "{}" });
-    actionPending = false;
-    render(body.project);
-  } catch (error) {
-    actionPending = false;
-    await refresh();
-    elements.error.hidden = false;
-    elements.error.textContent = error.message;
+    refreshing = false;
   }
 }
 
-elements.check.addEventListener("click", () => runRecovery("check"));
-
-elements.retry.addEventListener("click", () => {
-  const prompt = stoppedProject?.stopReason === "submission"
-    ? "Confirma que revisaste AvatarForge y que el envío anterior no creó un job para esta fila."
-    : "¿Quieres reintentar la operación que quedó detenida?";
-  if (confirm(prompt)) return runRecovery("retry");
+startButton.addEventListener("click", async () => {
+  const projectIds = selectedIds();
+  if (starting || !projectIds.length) return;
+  starting = true;
+  updateStart();
+  showError("");
+  try {
+    const body = await api("/api/projects/start", { method: "POST", body: JSON.stringify({ projectIds }) });
+    for (const result of body.results) render(result.project);
+    showError(body.results.filter((result) => result.error).map((result) => `${result.project.name}: ${result.error}`).join(" | "));
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    starting = false;
+    await refresh();
+    updateStart();
+  }
 });
+
+async function runRecovery(id, action) {
+  const row = rows.get(id);
+  if (row.pending) return;
+  row.pending = true;
+  render(row.project);
+  showError("");
+  try {
+    const body = await api(`/api/projects/${id}/${action}`, { method: "POST", body: "{}" });
+    row.project = body.project;
+  } catch (error) {
+    showError(`${row.project.name}: ${error.message}`);
+  } finally {
+    row.pending = false;
+    render(row.project);
+    await refresh();
+  }
+}
 
 refresh();
 setInterval(refresh, 15_000);

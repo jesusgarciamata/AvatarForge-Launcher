@@ -76,11 +76,14 @@ export function loadConfig() {
       apiVersion,
       baseId: process.env.NOCODB_BASE_ID?.trim() || "",
       tableId: required("NOCODB_TABLE_ID"),
+      abroadTableId: process.env.NOCODB_ABROAD_TABLE_ID?.trim() || "mg6w62rrlz76jww",
       jobIdField: process.env.NOCODB_JOB_ID_FIELD?.trim() || "AvatarForgeJobId",
     },
     avatarforge: {
       baseUrl: baseUrl("AVATARFORGE_BASE_URL"),
       apiKey: required("AVATARFORGE_API_KEY"),
+      abroadProfileId: process.env.AVATARFORGE_ABROAD_PROFILE_ID?.trim() || null,
+      abroadLanguage: process.env.AVATARFORGE_ABROAD_LANGUAGE?.trim() || "English",
     },
   };
 }

@@ -42,3 +42,21 @@ export const monjeGerman = {
     },
   },
 };
+
+export const abroad = {
+  id: "abroad",
+  name: "Abroad",
+  avatarProfileName: "Green",
+  voice: {
+    method: "fishAudio",
+    provider: "fishAudio",
+    voiceId: "6186f6b182b94a3bbe3e8ce69c3cbe1e",
+    model: "s3-pro-free",
+  },
+  payload: {
+    mode: "standard",
+    format: "Documentary",
+    language: "English",
+    generateThumbnail: true,
+  },
+};

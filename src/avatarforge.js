@@ -47,6 +47,17 @@ function findCatalogLook(catalog, selection) {
   return null;
 }
 
+function profileVoice(profile, preset) {
+  if (!preset.voice) return readProfileVoice(profile.voice, preset.name);
+
+  const saved = profile.voice;
+  const sameModel = saved?.provider === preset.voice.provider && saved?.model === preset.voice.model;
+  return readProfileVoice({
+    ...(sameModel ? saved : {}),
+    ...preset.voice,
+  }, preset.name);
+}
+
 function readProfileVoice(voice, profileName) {
   if (!voice || typeof voice.method !== "string" || !voice.method.trim() ||
       typeof voice.provider !== "string" || !voice.provider.trim()) {
@@ -149,17 +160,33 @@ export class AvatarForgeClient {
 
   async prepareJob(record, preset) {
     const fields = readVideoFields(record);
-    const profile = await this.request(`/avatars/${encodeURIComponent(preset.avatarProfileId)}`);
-    if (profile?.id !== preset.avatarProfileId) {
+    let profileId = preset.avatarProfileId;
+    if (!profileId) {
+      const profiles = await this.request("/avatars");
+      const matches = Array.isArray(profiles)
+        ? profiles.filter((item) => item.name === preset.avatarProfileName)
+        : [];
+      if (matches.length !== 1 || !matches[0].id) {
+        throw new ApiError(`Se necesita un único perfil llamado ${preset.avatarProfileName} en AvatarForge. Configura su ID si hay duplicados o si cambió de nombre`, {
+          code: "avatar_profile_lookup_failed",
+        });
+      }
+      profileId = matches[0].id;
+    }
+    const profile = await this.request(`/avatars/${encodeURIComponent(profileId)}`);
+    if (profile?.id !== profileId) {
       throw new ApiError("AvatarForge no devolvió el perfil solicitado", { code: "invalid_avatar_profile" });
     }
-    const voice = readProfileVoice(profile.voice, preset.name);
+    const voice = profileVoice(profile, preset);
     const saved = profile.look ?? {};
     const selection = {
-      avatarId: saved.avatar_id ?? saved.avatarId ?? preset.look.avatarId,
-      groupId: saved.avatar_group_id ?? saved.avatarGroupId ?? preset.look.groupId,
-      lookId: saved.look_id ?? saved.lookId ?? preset.look.lookId,
+      avatarId: saved.avatar_id ?? saved.avatarId ?? preset.look?.avatarId,
+      groupId: saved.avatar_group_id ?? saved.avatarGroupId ?? saved.group_id ?? saved.groupId ?? preset.look?.groupId,
+      lookId: saved.look_id ?? saved.lookId ?? preset.look?.lookId,
     };
+    if (!selection.avatarId || !selection.groupId || !selection.lookId) {
+      throw new ApiError(`El perfil ${preset.name} no devolvió un avatar y look completos. Revisa el perfil guardado`, { code: "invalid_avatar_look" });
+    }
     let match = findCatalogLook(await this.request("/avatars/catalog"), selection);
     if (!match) {
       match = findCatalogLook(await this.request("/avatars/catalog/refresh", { method: "POST" }), selection);
@@ -172,7 +199,7 @@ export class AvatarForgeClient {
     return {
       ...preset.payload,
       ...fields,
-      avatarProfileId: preset.avatarProfileId,
+      avatarProfileId: profileId,
       voice,
       aiAvatar: avatarSettings(selection, match),
     };

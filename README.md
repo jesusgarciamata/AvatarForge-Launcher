@@ -1,10 +1,10 @@
 # AvatarForge-Launcher
 
-Panel para enviar videos del perfil **Monje German** a AvatarForge usando una cola en NocoDB. Requiere Node.js 22 o superior y no tiene dependencias de npm.
+Panel para enviar videos de **Monje German** y **Abroad** a AvatarForge usando colas independientes en NocoDB. Requiere Node.js 22 o superior y no tiene dependencias de npm.
 
 ## Configuración
 
-La tabla de NocoDB usa la base `pfw1h1m0216m00u` y el ID `m2d7o5vf0vwgkb5`.
+Ambas tablas de NocoDB usan la base `pfw1h1m0216m00u`. Monje German usa `m2d7o5vf0vwgkb5` y Abroad usa `mg6w62rrlz76jww`. El token de NocoDB debe tener acceso de lectura y escritura a ambas tablas.
 
 | Columna | Uso |
 | --- | --- |
@@ -36,7 +36,9 @@ Los errores del launcher aparecen en **Logs** del servicio en Coolify o con `doc
 
 ## Uso
 
-Selecciona **Monje German** y pulsa **Iniciar**. El launcher toma la primera fila `Ready`, consulta el perfil y el catálogo de AvatarForge, y envía el job con el guion y la voz que tiene guardada el perfil en AvatarForge en ese momento. Si el perfil no devuelve una voz válida, el panel detiene el envío. Siempre pide generar una miniatura. Si la fila contiene una referencia, la agrega al job.
+Selecciona **Monje German**, **Abroad** o ambos y pulsa **Iniciar**. Cada proyecto toma una fila `Ready` de su propia tabla, consulta el perfil y el catálogo de AvatarForge y envía el job con su guion. Monje German usa la voz guardada en AvatarForge. Abroad usa Fish Audio `s3-pro-free` con ID `6186f6b182b94a3bbe3e8ce69c3cbe1e` y el perfil Green. Siempre pide generar una miniatura. Si la fila contiene una referencia, la agrega al job.
+
+Abroad usa la misma base y la tabla `mg6w62rrlz76jww` por defecto. Puedes cambiarla con `NOCODB_ABROAD_TABLE_ID`. El perfil Green se busca por nombre exacto. Opcionalmente define `AVATARFORGE_ABROAD_PROFILE_ID` con su ID si hay nombres duplicados. Abroad usa inglés por defecto (`AVATARFORGE_ABROAD_LANGUAGE`) e hereda los ajustes de estilo del perfil Green. El volumen existente conserva el estado de Monje German y guarda el estado de Abroad en un archivo independiente.
 
 Al recibir `job_id` guarda el ID y marca la fila `Processing`. Consulta el job cada cinco minutos. Al recibir `completed`, guarda `Done DD/MM` usando la fecha de AvatarForge en la zona horaria configurada y toma la siguiente fila. Si el job falla o se cancela, marca `Failed` y detiene la cola.
 

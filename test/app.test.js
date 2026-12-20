@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AvatarForgeClient, readVideoFields } from "../src/avatarforge.js";
-import { monjeGerman } from "../src/profiles.js";
+import { monjeGerman, abroad } from "../src/profiles.js";
 import { NocoDbClient } from "../src/nocodb.js";
 import { QueueOrchestrator, completionStatus } from "../src/orchestrator.js";
 
@@ -121,6 +121,49 @@ test("rechaza un registro incompleto antes de llamar AvatarForge", () => {
     () => readVideoFields({ ...record, Script: "" }),
     /no tiene Script/,
   );
+});
+
+test("Abroad resuelve Green por nombre y usa su voz Fish Audio y look", async (t) => {
+  let profiles = [{ id: "green-id", name: "Green" }, { id: "other-id", name: "Other" }];
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    const path = new URL(url).pathname;
+    requests.push(path);
+    if (path === "/api/v1/avatars") return Response.json(profiles);
+    if (path === "/api/v1/avatars/green-id") {
+      return Response.json({
+        id: "green-id",
+        look: { avatar_id: "green-avatar", group_id: "green-group", look_id: "green-look" },
+        voice: { method: "fishAudio", provider: "fishAudio", model: "s3-pro-free",
+          voice_id: "old-id", voice_settings: { speed: 0.9, top_p: 0.7 } },
+      });
+    }
+    if (path === "/api/v1/avatars/catalog") {
+      return Response.json({ avatars: [{
+        avatar_id: "green-avatar", group_id: "green-group", name: "Green",
+        looks: [{ look_id: "green-look", name: "Green", image_url: "https://example.com/green.jpg" }],
+      }] });
+    }
+    assert.equal(path, "/api/v1/jobs");
+    const payload = JSON.parse(request.body);
+    assert.equal(payload.avatarProfileId, "green-id");
+    assert.equal(payload.aiAvatar.lookId, "green-look");
+    assert.equal(payload.language, "English");
+    assert.equal(payload.videoTitle, record.Title);
+    assert.equal(payload.customScript, record.Script);
+    assert.equal(payload.referenceThumbnailUrl, record["Thumb Reference URL"]);
+    assert.equal("style" in payload, false);
+    assert.deepEqual(payload.voice, { ...abroad.voice, voiceSettings: { speed: 0.9 } });
+    return Response.json({ job_id: "abroad-job", status: "queued" });
+  });
+  const client = new AvatarForgeClient({ baseUrl: "https://api.example", apiKey: "test" });
+  const payload = await client.prepareJob(record, abroad);
+  assert.deepEqual(await client.createJob(payload), { jobId: "abroad-job", status: "queued" });
+  profiles.push({ id: "duplicate", name: "Green" });
+  await assert.rejects(() => client.prepareJob(record, abroad), { code: "avatar_profile_lookup_failed" });
+  const explicit = await client.prepareJob(record, { ...abroad, avatarProfileId: "green-id" });
+  assert.equal(explicit.avatarProfileId, "green-id");
+  assert.equal(requests.filter((path) => path === "/api/v1/jobs").length, 1);
 });
 
 test("muestra el endpoint y el campo que AvatarForge rechaza", async (t) => {
