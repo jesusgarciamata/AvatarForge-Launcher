@@ -36,7 +36,7 @@ Los errores del launcher aparecen en **Logs** del servicio en Coolify o con `doc
 
 ## Uso
 
-Selecciona **Monje German**, **Abroad** o ambos y pulsa **Iniciar**. Cada proyecto toma una fila `Ready` de su propia tabla, consulta el perfil y el catálogo de AvatarForge y envía el job con su guion. Monje German usa la voz guardada en AvatarForge. Abroad usa Fish Audio `s3-pro-free` con ID `6186f6b182b94a3bbe3e8ce69c3cbe1e` y el perfil Green. Siempre pide generar una miniatura. Si la fila contiene una referencia, la agrega al job.
+Selecciona **Monje German**, **Abroad** o ambos y pulsa **Iniciar**. Cada proyecto toma una fila `Ready` de su propia tabla, consulta el perfil y el catálogo de AvatarForge y envía el job con su guion. Monje German usa la voz guardada en AvatarForge. Abroad usa Fish Audio `s3-pro-free` con ID `48b83695ea7f4b2d8ebcd63a0775a3bd` y el perfil Green. Siempre pide generar una miniatura. Si la fila contiene una referencia, la agrega al job.
 
 Abroad usa la misma base y la tabla `mg6w62rrlz76jww` por defecto. Puedes cambiarla con `NOCODB_ABROAD_TABLE_ID`. El perfil Green se busca por nombre exacto. Opcionalmente define `AVATARFORGE_ABROAD_PROFILE_ID` con su ID si hay nombres duplicados. Abroad usa inglés por defecto (`AVATARFORGE_ABROAD_LANGUAGE`) e hereda los ajustes de estilo del perfil Green. El volumen existente conserva el estado de Monje German y guarda el estado de Abroad en un archivo independiente.
 

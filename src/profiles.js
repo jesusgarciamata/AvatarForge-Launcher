@@ -50,7 +50,7 @@ export const abroad = {
   voice: {
     method: "fishAudio",
     provider: "fishAudio",
-    voiceId: "6186f6b182b94a3bbe3e8ce69c3cbe1e",
+    voiceId: "48b83695ea7f4b2d8ebcd63a0775a3bd",
     model: "s3-pro-free",
   },
   payload: {
