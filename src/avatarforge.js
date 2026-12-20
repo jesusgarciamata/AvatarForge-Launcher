@@ -102,24 +102,31 @@ function readProfileVoice(voice, profileName) {
 }
 
 function avatarSettings(selection, { avatar, look }) {
-  const selectedLook = {
-    lookId: selection.lookId,
-    name: look.name,
-    index: look.index ?? 0,
-    imageUrl: look.image_url,
-    isValid: true,
-    status: look.status ?? "",
-  };
+  function catalogLook(item) {
+    return {
+      lookId: item.look_id,
+      name: item.name,
+      index: item.index ?? 0,
+      imageUrl: item.image_url,
+      isValid: item.is_valid !== false,
+      status: item.status ?? "",
+    };
+  }
+  const selectedLook = catalogLook(look);
+  const looks = avatar.looks.filter((item) => item.is_valid !== false && availableImage(item.image_url)).map(catalogLook);
+  const primaryLook = looks.find((item) => item.lookId === (avatar.primary_look_id ?? avatar.primaryLookId))
+    ?? looks.find((item) => item.lookId === avatar.avatar_id)
+    ?? selectedLook;
   return {
     selectedAvatar: {
       name: avatar.name,
       index: avatar.index ?? 0,
-      avatarImageUrl: look.image_url,
+      avatarImageUrl: primaryLook.imageUrl,
       avatarId: selection.avatarId,
       groupId: selection.groupId,
-      primaryLookId: selection.lookId,
-      numLooks: 1,
-      looks: [selectedLook],
+      primaryLookId: primaryLook.lookId,
+      numLooks: looks.length,
+      looks,
     },
     selectedLook,
     avatarId: selection.avatarId,
@@ -179,7 +186,7 @@ export class AvatarForgeClient {
     }
     const voice = profileVoice(profile, preset);
     const saved = profile.look ?? {};
-    const selection = {
+    const selection = preset.payload.keepLook && preset.look ? preset.look : {
       avatarId: saved.avatar_id ?? saved.avatarId ?? preset.look?.avatarId,
       groupId: saved.avatar_group_id ?? saved.avatarGroupId ?? saved.group_id ?? saved.groupId ?? preset.look?.groupId,
       lookId: saved.look_id ?? saved.lookId ?? preset.look?.lookId,

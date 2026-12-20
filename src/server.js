@@ -23,7 +23,7 @@ const projects = [
   {
     profile: {
       ...abroad,
-      avatarProfileId: config.avatarforge.abroadProfileId,
+      avatarProfileId: config.avatarforge.abroadProfileId || abroad.avatarProfileId,
       payload: { ...abroad.payload, language: config.avatarforge.abroadLanguage },
     },
     tableId: config.nocodb.abroadTableId,

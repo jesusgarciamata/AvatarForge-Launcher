@@ -123,31 +123,50 @@ test("rechaza un registro incompleto antes de llamar AvatarForge", () => {
   );
 });
 
-test("Abroad resuelve Green por nombre y usa su voz Fish Audio y look", async (t) => {
-  let profiles = [{ id: "green-id", name: "Green" }, { id: "other-id", name: "Other" }];
+test("Abroad conserva Photo Avatar aunque el perfil y el catálogo indiquen Mark", async (t) => {
+  const profileId = "5d8a4623-2f2b-49d7-b97a-98558774196d";
+  const avatarId = "6c496687bbfb46438e1bfc31add2cc92";
+  const lookId = "d20402d6db044f8dba9b428be6347051";
+  const photoUrl = "https://example.com/photo-avatar.jpg";
+  const markUrl = "https://example.com/mark.jpg";
+  let profiles = [{ id: profileId, name: "Green" }, { id: "other-id", name: "Other" }];
+  let photoAvailable = true;
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, request) => {
     const path = new URL(url).pathname;
     requests.push(path);
     if (path === "/api/v1/avatars") return Response.json(profiles);
-    if (path === "/api/v1/avatars/green-id") {
+    if (path === `/api/v1/avatars/${profileId}`) {
       return Response.json({
-        id: "green-id",
-        look: { avatar_id: "green-avatar", group_id: "green-group", look_id: "green-look" },
+        id: profileId,
+        look: { avatar_id: avatarId, group_id: avatarId, look_id: avatarId },
         voice: { method: "fishAudio", provider: "fishAudio", model: "s3-pro-free",
           voice_id: "old-id", voice_settings: { speed: 0.9, top_p: 0.7 } },
       });
     }
-    if (path === "/api/v1/avatars/catalog") {
+    if (path === "/api/v1/avatars/catalog" || path === "/api/v1/avatars/catalog/refresh") {
       return Response.json({ avatars: [{
-        avatar_id: "green-avatar", group_id: "green-group", name: "Green",
-        looks: [{ look_id: "green-look", name: "Green", image_url: "https://example.com/green.jpg" }],
+        avatar_id: avatarId, group_id: avatarId, name: "GreenAbroad",
+        looks: [
+          { look_id: avatarId, name: "Mark", index: 1, image_url: markUrl },
+          ...(photoAvailable ? [{ look_id: lookId, name: "Photo Avatar", index: 0, image_url: photoUrl }] : []),
+        ],
       }] });
     }
     assert.equal(path, "/api/v1/jobs");
     const payload = JSON.parse(request.body);
-    assert.equal(payload.avatarProfileId, "green-id");
-    assert.equal(payload.aiAvatar.lookId, "green-look");
+    assert.equal(payload.avatarProfileId, profileId);
+    assert.equal(payload.keepLook, true);
+    assert.equal(payload.aiAvatar.avatarId, avatarId);
+    assert.equal(payload.aiAvatar.avatarGroupId, avatarId);
+    assert.equal(payload.aiAvatar.lookId, lookId);
+    assert.equal(payload.aiAvatar.selectedLook.lookId, lookId);
+    assert.equal(payload.aiAvatar.lookImageUrl, photoUrl);
+    assert.equal(payload.aiAvatar.selectedAvatar.primaryLookId, avatarId);
+    assert.equal(payload.aiAvatar.selectedAvatar.avatarImageUrl, markUrl);
+    assert.equal(payload.aiAvatar.selectedAvatar.numLooks, 2);
+    assert.equal(payload.backgroundMusic, "off");
+    assert.equal(payload.soundEffects, "off");
     assert.equal(payload.language, "English");
     assert.equal(payload.videoTitle, record.Title);
     assert.equal(payload.customScript, record.Script);
@@ -159,10 +178,11 @@ test("Abroad resuelve Green por nombre y usa su voz Fish Audio y look", async (t
   const client = new AvatarForgeClient({ baseUrl: "https://api.example", apiKey: "test" });
   const payload = await client.prepareJob(record, abroad);
   assert.deepEqual(await client.createJob(payload), { jobId: "abroad-job", status: "queued" });
+  assert.equal(requests.includes("/api/v1/avatars"), false);
   profiles.push({ id: "duplicate", name: "Green" });
-  await assert.rejects(() => client.prepareJob(record, abroad), { code: "avatar_profile_lookup_failed" });
-  const explicit = await client.prepareJob(record, { ...abroad, avatarProfileId: "green-id" });
-  assert.equal(explicit.avatarProfileId, "green-id");
+  await assert.rejects(() => client.prepareJob(record, { ...abroad, avatarProfileId: null }), { code: "avatar_profile_lookup_failed" });
+  photoAvailable = false;
+  await assert.rejects(() => client.prepareJob(record, abroad), { code: "avatar_look_unavailable" });
   assert.equal(requests.filter((path) => path === "/api/v1/jobs").length, 1);
 });
 

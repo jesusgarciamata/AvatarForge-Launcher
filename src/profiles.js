@@ -47,6 +47,12 @@ export const abroad = {
   id: "abroad",
   name: "Abroad",
   avatarProfileName: "Green",
+  avatarProfileId: "5d8a4623-2f2b-49d7-b97a-98558774196d",
+  look: {
+    avatarId: "6c496687bbfb46438e1bfc31add2cc92",
+    groupId: "6c496687bbfb46438e1bfc31add2cc92",
+    lookId: "d20402d6db044f8dba9b428be6347051",
+  },
   voice: {
     method: "fishAudio",
     provider: "fishAudio",
@@ -57,6 +63,13 @@ export const abroad = {
     mode: "standard",
     format: "Documentary",
     language: "English",
+    keepLook: true,
     generateThumbnail: true,
+    backgroundMusic: "off",
+    soundEffects: "off",
+    ctaEnabled: false,
+    ebookPromoEnabled: false,
+    descriptionEbookEnabled: false,
+    captions: { enabled: false },
   },
 };
