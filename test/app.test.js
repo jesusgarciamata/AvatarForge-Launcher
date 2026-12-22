@@ -206,7 +206,7 @@ test("muestra el endpoint y el campo que AvatarForge rechaza", async (t) => {
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test("sisterSofia envía los parámetros del raw y conserva el look elegido", async (t) => {
+test("sisterSofia usa la voz Fish Audio configurada y conserva el look elegido", async (t) => {
   const profileId = "8fc41ce1-ce52-4069-86e1-91800f20495c";
   const avatarId = "520c199ba93c44f2b5552fc848cc0f6b";
   const lookId = "e6b3a3ab049240cd8dacd89d1e860ad3";
@@ -244,11 +244,8 @@ test("sisterSofia envía los parámetros del raw y conserva el look elegido", as
   assert.equal(submitted.aiAvatar.selectedAvatar.primaryLookId, avatarId);
   assert.equal(submitted.aiAvatar.avatarGroupId, avatarId);
   assert.deepEqual(submitted.voice, {
-    method: "inworld", provider: "inworldOfficial",
-    voiceId: "default-w4wr1yolgk-0m-8xftjcjw__southern", model: "inworld-tts-2",
-    customVoiceUrl: null,
-    voiceSettings: { speed: 1, deliveryMode: "BALANCED", textNormalization: "ON" },
-    realismMode: "off", realismSmart: false, outsideMode: "off", outsideEnvironment: "meadow",
+    method: "fishAudio", provider: "fishAudio",
+    voiceId: "5b95220ea21a455ca0e27541c22ecf2e", model: "s3-pro-free",
   });
   assert.equal(submitted.mode, "standard");
   assert.equal(submitted.format, "Documentary");
