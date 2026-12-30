@@ -113,28 +113,30 @@ async function sendFile(response, name, contentType) {
 
 async function handler(request, response) {
   securityHeaders(response);
-  const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
+  let url;
 
   try {
+    url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
     if (request.method === "GET" && url.pathname === "/health") {
       return json(response, 200, { status: "ok" });
     }
 
     if (request.method === "GET" && url.pathname === "/login") {
       if (auth.authenticated(request)) return redirect(response, "/");
-      return sendFile(response, "login.html", "text/html; charset=utf-8");
+      return await sendFile(response, "login.html", "text/html; charset=utf-8");
     }
     if (request.method === "GET" && url.pathname === "/login.js") {
-      return sendFile(response, "login.js", "text/javascript; charset=utf-8");
+      return await sendFile(response, "login.js", "text/javascript; charset=utf-8");
     }
     if (request.method === "GET" && url.pathname === "/styles.css") {
-      return sendFile(response, "styles.css", "text/css; charset=utf-8");
+      return await sendFile(response, "styles.css", "text/css; charset=utf-8");
     }
 
     if (request.method === "POST" && url.pathname === "/login") {
       rejectCrossSite(request);
       const params = new URLSearchParams(await bodyText(request));
       if (!auth.validCredentials(params.get("username") || "", params.get("password") || "")) {
+        logError("http.login_failed", "Credenciales de acceso rechazadas");
         return redirect(response, "/login?error=1");
       }
       response.setHeader("Set-Cookie", auth.createCookie());
@@ -143,9 +145,8 @@ async function handler(request, response) {
 
     const isApi = url.pathname.startsWith("/api/");
     if (!auth.authenticated(request)) {
-      return isApi
-        ? json(response, 401, { error: "Sesión requerida", code: "unauthorized" })
-        : redirect(response, "/login");
+      if (isApi) throw new ApiError("Sesión requerida", { status: 401, code: "unauthorized" });
+      return redirect(response, "/login");
     }
 
     if (request.method === "POST" && url.pathname === "/logout") {
@@ -201,25 +202,39 @@ async function handler(request, response) {
     }
 
     if (request.method === "GET" && url.pathname === "/") {
-      return sendFile(response, "index.html", "text/html; charset=utf-8");
+      return await sendFile(response, "index.html", "text/html; charset=utf-8");
     }
     if (request.method === "GET" && url.pathname === "/app.js") {
-      return sendFile(response, "app.js", "text/javascript; charset=utf-8");
+      return await sendFile(response, "app.js", "text/javascript; charset=utf-8");
     }
 
-    return json(response, 404, { error: "No encontrado" });
+    throw new ApiError("No encontrado", { status: 404 });
   } catch (error) {
-    logError("http.request_error", error, { method: request.method, path: url.pathname });
+    logError("http.request_error", error, { method: request.method, path: url?.pathname });
     const safe = publicError(error);
     return json(response, safe.status, { error: safe.message, code: safe.code });
   }
 }
 
-await Promise.all([...orchestrators.values()].map((item) => item.init()));
 const server = createServer(handler);
-server.listen(config.port, "0.0.0.0", () => {
-  console.log(`AvatarForge-Launcher escuchando en el puerto ${config.port}`);
-});
+
+function startupFailure(error) {
+  logError("app.startup_error", error);
+  for (const orchestrator of orchestrators.values()) orchestrator.shutdown();
+  process.exitCode = 1;
+}
+
+async function startServer() {
+  try {
+    await Promise.all([...orchestrators.values()].map((item) => item.init()));
+    server.once("error", startupFailure);
+    server.listen(config.port, "0.0.0.0", () => {
+      console.log(`AvatarForge-Launcher escuchando en el puerto ${config.port}`);
+    });
+  } catch (error) {
+    startupFailure(error);
+  }
+}
 
 function shutdown() {
   for (const orchestrator of orchestrators.values()) orchestrator.shutdown();
@@ -229,3 +244,4 @@ function shutdown() {
 
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
+await startServer();

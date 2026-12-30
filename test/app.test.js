@@ -388,6 +388,66 @@ function fakeNoco(records) {
   };
 }
 
+test("recupera en el arranque un bloqueo anterior de NocoDB y registra ambos errores", async (t) => {
+  const stderr = t.mock.method(console, "error", () => {});
+  const store = memoryStore();
+  await store.save({ project: {
+    id: "monje-german", phase: "halted", halted: true, stopReason: "operational",
+    error: "No se pudo recuperar el estado: No se pudo conectar con nocodb:8080: fetch failed",
+  } });
+  let connected = false;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (connected) return Response.json({ list: [] });
+    throw new TypeError("fetch failed", { cause: Object.assign(new Error("DNS lookup failed"), { code: "ENOTFOUND" }) });
+  });
+  const orchestrator = new QueueOrchestrator({
+    profile: monjeGerman,
+    nocodb: new NocoDbClient({ baseUrl: "http://nocodb:8080", tableId: "table", apiVersion: "v2", token: "test" }),
+    avatarforge: {},
+    store,
+    pollIntervalMs: 60_000,
+    timezone: "America/Mexico_City",
+  });
+  t.after(() => orchestrator.shutdown());
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await orchestrator.init();
+  assert.equal(orchestrator.publicState().stopReason, "startup");
+  assert.ok(orchestrator.publicState().nextCheckAt);
+  const entries = stderr.mock.calls.map(({ arguments: [line] }) => JSON.parse(line));
+  assert.deepEqual(entries.map(({ event }) => event), ["queue.restored_error", "queue.halted"]);
+  assert.equal(entries[1].code, "network_error");
+  assert.match(entries[1].message, /GET nocodb:8080\/api\/v2\/tables\/table\/records: ENOTFOUND$/);
+
+  connected = true;
+  t.mock.timers.tick(15_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(orchestrator.publicState().phase, "idle");
+  assert.equal(orchestrator.publicState().queueActive, false);
+  assert.equal(orchestrator.publicState().error, null);
+  assert.equal((await store.load()).project.halted, false);
+});
+
+test("Reintentar tras un error de arranque retoma el job Processing sin crearlo otra vez", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const store = memoryStore();
+  const rows = [{ ...record, Status: "Processing", AvatarForgeJobId: "existing-job" }];
+  const orchestrator = new QueueOrchestrator({
+    profile: monjeGerman,
+    nocodb: { ...fakeNoco(rows), async firstProcessing() { throw new Error("Error temporal"); } },
+    avatarforge: {},
+    store,
+    pollIntervalMs: 60_000,
+    timezone: "America/Mexico_City",
+  });
+  t.after(() => orchestrator.shutdown());
+  await orchestrator.init();
+  orchestrator.nocodb = fakeNoco(rows);
+  const resumed = await orchestrator.retry();
+  assert.equal(resumed.phase, "monitoring");
+  assert.equal(resumed.jobId, "existing-job");
+  assert.equal((await store.load()).project.jobId, "existing-job");
+});
+
 test("un rechazo de AvatarForge queda en stderr y en el panel", async (t) => {
   const stderr = t.mock.method(console, "error", () => {});
   const client = new AvatarForgeClient({ baseUrl: "http://avatarforge:8000", apiKey: "mock" });

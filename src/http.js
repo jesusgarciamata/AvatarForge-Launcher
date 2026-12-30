@@ -42,13 +42,24 @@ function responseDetails(body) {
   return [...new Set(details.filter(Boolean))].slice(0, 8);
 }
 
+function networkReason(error) {
+  if (error?.name === "TimeoutError") return "Tiempo de espera agotado";
+  const cause = error?.cause;
+  const errors = [cause, ...(Array.isArray(cause?.errors) ? cause.errors : [])];
+  const codes = [...new Set(errors.map((item) => item?.code).filter((code) =>
+    typeof code === "string" && /^[A-Z0-9_]+$/.test(code)))];
+  return codes.length ? codes.join(", ") : diagnosticText(cause?.message ?? error?.message) || "Error de red";
+}
+
 export async function requestJson(url, {
   method = "GET",
   headers = {},
   body,
   timeoutMs = 30_000,
 } = {}) {
+  const target = new URL(url);
   let response;
+  let text;
   try {
     response = await fetch(url, {
       method,
@@ -61,17 +72,15 @@ export async function requestJson(url, {
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
+    text = await response.text();
   } catch (error) {
-    const reason = error?.name === "TimeoutError" ? "Tiempo de espera agotado" : error.message;
-    throw new ApiError(`No se pudo conectar con ${new URL(url).host}: ${reason}`, {
+    throw new ApiError(`${method} ${target.host}${target.pathname}: ${networkReason(error)}`, {
       code: "network_error",
     });
   }
 
-  const text = await response.text();
   const parsed = safeBodyText(text);
   if (!response.ok) {
-    const target = new URL(url);
     const details = responseDetails(parsed);
     const suffix = details.length ? `: ${details.join(" | ")}` : "";
     throw new ApiError(`${method} ${target.host}${target.pathname} respondió HTTP ${response.status}${suffix}`, {

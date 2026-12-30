@@ -34,6 +34,10 @@ El servicio corre como usuario sin privilegios y conserva el estado en el volume
 
 Los errores del launcher aparecen en **Logs** del servicio en Coolify o con `docker compose logs -f avatarforge-launcher`. Cada entrada incluye el evento y, cuando está disponible, el perfil, la fila, el ID del job y el detalle de la API.
 
+Al recuperar el estado, el launcher vuelve a consultar NocoDB automáticamente cada 15 segundos si hay un error de red, HTTP 429 o HTTP 5xx. Si recupera un job en `Processing`, retoma su monitoreo. Si la cola estaba inactiva, vuelve a habilitar **Iniciar**. Los errores guardados también se registran al reiniciar.
+
+En Coolify, `NOCODB_BASE_URL` usa `http://nocodb:8080` por defecto y se puede sobrescribir. Si aparece `ENOTFOUND` o `EAI_AGAIN`, comprueba el nombre y alias de NocoDB en la red Docker compartida. Si aparece `ECONNREFUSED`, comprueba el puerto interno. Puedes probar la conexión desde la terminal del launcher con `node -e 'fetch(process.env.NOCODB_BASE_URL).then(r => console.log("HTTP", r.status)).catch(e => console.error(e.cause?.code || e.message))'`.
+
 ## Uso
 
 Selecciona uno o varios proyectos y pulsa **Iniciar**. Cada proyecto toma una fila `Ready` de su propia tabla, consulta el perfil y el catálogo de AvatarForge y envía el job con su guion. Monje German usa la voz guardada en AvatarForge. Abroad usa Fish Audio `s3-pro-free` con ID `48b83695ea7f4b2d8ebcd63a0775a3bd` y el perfil Green. Siempre pide generar una miniatura. Si la fila contiene una referencia, la agrega al job.

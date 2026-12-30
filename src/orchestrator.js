@@ -3,6 +3,7 @@ import { logError } from "./logger.js";
 
 const WAITING_STATUSES = new Set(["queued", "running", "paused", "pausing"]);
 const FAILED_STATUSES = new Set(["failed", "canceled", "cancelled"]);
+const STARTUP_RETRY_MS = 15_000;
 
 function isoNow() {
   return new Date().toISOString();
@@ -36,6 +37,7 @@ export class QueueOrchestrator {
     this.pollIntervalMs = pollIntervalMs;
     this.timezone = timezone;
     this.timer = null;
+    this.stopping = false;
     this.busy = false;
     this.state = this.emptyState();
   }
@@ -86,7 +88,11 @@ export class QueueOrchestrator {
       this.state = { ...this.emptyState(), ...saved.project };
     }
 
-    if (this.state.halted) return;
+    if (this.state.halted) {
+      this.logError("queue.restored_error", this.state.error || "Cola detenida", { reason: this.state.stopReason });
+      if (this.isStartupBlocked()) await this.recoverStartup();
+      return;
+    }
     if (this.state.phase === "creating" && !this.state.jobId) {
       await this.halt("El envío quedó sin confirmar. Revisa la cola de AvatarForge antes de reintentar", "submission");
       return;
@@ -96,29 +102,60 @@ export class QueueOrchestrator {
       return;
     }
 
+    await this.recoverStartup();
+  }
+
+  isStartupBlocked() {
+    return this.state.stopReason === "startup" ||
+      (this.state.stopReason === "operational" && this.state.recordId == null && !this.state.jobId &&
+        this.state.error?.startsWith("No se pudo recuperar el estado: "));
+  }
+
+  async recoverStartup() {
+    if (this.busy || this.stopping) return;
+    this.busy = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+
     try {
-      const processing = await this.nocodb.firstProcessing();
-      if (processing) {
-        const jobId = String(processing[this.jobIdField] || "").trim();
-        if (!jobId) {
-          await this.halt(`El registro Processing no tiene ${this.jobIdField}`, "operational", processing);
-          return;
+      let processing;
+      try {
+        processing = await this.nocodb.firstProcessing();
+      } catch (error) {
+        const transient = error.code === "network_error" || error.status === 429 || error.status >= 500;
+        await this.halt(`No se pudo recuperar el estado: ${error.message}`, "startup", null, error);
+        if (transient && !this.stopping) {
+          this.state.message = "NocoDB no responde. Se volverá a intentar automáticamente";
+          this.scheduleCheck(STARTUP_RETRY_MS, "queue.startup_retry_error", () => this.recoverStartup());
         }
-        this.state = {
-          ...this.emptyState(),
-          phase: "monitoring",
-          queueActive: true,
-          message: "Monitoreo recuperado después del reinicio",
-          recordId: processing.Id,
-          title: processing.Title || null,
-          jobId,
-          jobStatus: "unknown",
-        };
-        await this.persist();
-        this.schedulePoll(0);
+        return;
       }
-    } catch (error) {
-      await this.halt(`No se pudo recuperar el estado: ${error.message}`, "operational", null, error);
+
+      if (this.stopping) return;
+      if (!processing) {
+        if (this.state.halted) await this.finishQueue("Conexión con NocoDB recuperada. Listo para iniciar");
+        return;
+      }
+      const jobId = String(processing[this.jobIdField] || "").trim();
+      if (!jobId) {
+        await this.halt(`El registro Processing no tiene ${this.jobIdField}`, "operational", processing);
+        return;
+      }
+      const nextState = {
+        ...this.emptyState(),
+        phase: "monitoring",
+        queueActive: true,
+        message: "Monitoreo recuperado después del reinicio",
+        recordId: processing.Id,
+        title: processing.Title || null,
+        jobId,
+        jobStatus: "unknown",
+      };
+      await this.persist(nextState);
+      this.state = nextState;
+      this.schedulePoll(0);
+    } finally {
+      this.busy = false;
     }
   }
 
@@ -151,7 +188,7 @@ export class QueueOrchestrator {
   }
 
   async runLoop() {
-    if (this.busy || !this.state.queueActive || this.state.halted) return;
+    if (this.stopping || this.busy || !this.state.queueActive || this.state.halted) return;
     this.busy = true;
     try {
       if (this.state.jobId) {
@@ -263,17 +300,22 @@ export class QueueOrchestrator {
   }
 
   schedulePoll(delayMs) {
+    this.scheduleCheck(delayMs, "queue.poll_unhandled", () => this.poll());
+  }
+
+  scheduleCheck(delayMs, event, callback) {
+    if (this.stopping) return;
     if (this.timer) clearTimeout(this.timer);
     const next = new Date(Date.now() + delayMs);
     this.state.nextCheckAt = next.toISOString();
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.poll().catch((error) => this.logError("queue.poll_unhandled", error));
+      callback().catch((error) => this.logError(event, error));
     }, delayMs);
   }
 
   async poll() {
-    if (this.busy || !this.state.queueActive || this.state.halted || !this.state.jobId) return;
+    if (this.stopping || this.busy || !this.state.queueActive || this.state.halted || !this.state.jobId) return;
     this.busy = true;
     try {
       const job = await this.avatarforge.getJob(this.state.jobId);
@@ -375,6 +417,7 @@ export class QueueOrchestrator {
       } else {
         this.state.jobStatus = status || "unknown";
         this.state.error = `AvatarForge reporta ${status || "un estado desconocido"}. La cola sigue detenida.`;
+        if (!WAITING_STATUSES.has(status)) this.logError("queue.check_error", this.state.error);
         await this.persist();
       }
     } finally {
@@ -389,6 +432,11 @@ export class QueueOrchestrator {
     }
     if (!this.state.halted) {
       throw new ApiError(`${this.profile.name} no está detenido`, { status: 409, code: "not_halted" });
+    }
+
+    if (this.isStartupBlocked()) {
+      await this.recoverStartup();
+      return this.publicState();
     }
 
     this.busy = true;
@@ -480,6 +528,7 @@ export class QueueOrchestrator {
   }
 
   shutdown() {
+    this.stopping = true;
     if (this.timer) clearTimeout(this.timer);
   }
 }
