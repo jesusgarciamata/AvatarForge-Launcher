@@ -51,7 +51,7 @@ export const abroad = {
   look: {
     avatarId: "6c496687bbfb46438e1bfc31add2cc92",
     groupId: "6c496687bbfb46438e1bfc31add2cc92",
-    lookId: "d20402d6db044f8dba9b428be6347051",
+    lookId: "3ac4cb8c43ee4f458df8501d3cea9916",
   },
   voice: {
     method: "fishAudio",

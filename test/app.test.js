@@ -124,14 +124,14 @@ test("rechaza un registro incompleto antes de llamar AvatarForge", () => {
   );
 });
 
-test("Abroad conserva Photo Avatar aunque el perfil y el catálogo indiquen Mark", async (t) => {
+test("Abroad conserva el look joven aunque el perfil y el catálogo indiquen Mark", async (t) => {
   const profileId = "5d8a4623-2f2b-49d7-b97a-98558774196d";
   const avatarId = "6c496687bbfb46438e1bfc31add2cc92";
-  const lookId = "d20402d6db044f8dba9b428be6347051";
-  const photoUrl = "https://example.com/photo-avatar.jpg";
+  const lookId = "3ac4cb8c43ee4f458df8501d3cea9916";
+  const jovenUrl = "https://example.com/joven.jpg";
   const markUrl = "https://example.com/mark.jpg";
   let profiles = [{ id: profileId, name: "Green" }, { id: "other-id", name: "Other" }];
-  let photoAvailable = true;
+  let jovenAvailable = true;
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, request) => {
     const path = new URL(url).pathname;
@@ -150,7 +150,7 @@ test("Abroad conserva Photo Avatar aunque el perfil y el catálogo indiquen Mark
         avatar_id: avatarId, group_id: avatarId, name: "GreenAbroad",
         looks: [
           { look_id: avatarId, name: "Mark", index: 1, image_url: markUrl },
-          ...(photoAvailable ? [{ look_id: lookId, name: "Photo Avatar", index: 0, image_url: photoUrl }] : []),
+          ...(jovenAvailable ? [{ look_id: lookId, name: "joven", index: 0, image_url: jovenUrl }] : []),
         ],
       }] });
     }
@@ -162,7 +162,7 @@ test("Abroad conserva Photo Avatar aunque el perfil y el catálogo indiquen Mark
     assert.equal(payload.aiAvatar.avatarGroupId, avatarId);
     assert.equal(payload.aiAvatar.lookId, lookId);
     assert.equal(payload.aiAvatar.selectedLook.lookId, lookId);
-    assert.equal(payload.aiAvatar.lookImageUrl, photoUrl);
+    assert.equal(payload.aiAvatar.lookImageUrl, jovenUrl);
     assert.equal(payload.aiAvatar.selectedAvatar.primaryLookId, avatarId);
     assert.equal(payload.aiAvatar.selectedAvatar.avatarImageUrl, markUrl);
     assert.equal(payload.aiAvatar.selectedAvatar.numLooks, 2);
@@ -182,7 +182,7 @@ test("Abroad conserva Photo Avatar aunque el perfil y el catálogo indiquen Mark
   assert.equal(requests.includes("/api/v1/avatars"), false);
   profiles.push({ id: "duplicate", name: "Green" });
   await assert.rejects(() => client.prepareJob(record, { ...abroad, avatarProfileId: null }), { code: "avatar_profile_lookup_failed" });
-  photoAvailable = false;
+  jovenAvailable = false;
   await assert.rejects(() => client.prepareJob(record, abroad), { code: "avatar_look_unavailable" });
   assert.equal(requests.filter((path) => path === "/api/v1/jobs").length, 1);
 });
